@@ -71,7 +71,8 @@ private fun JarvisScreen() {
 
     var command by remember { mutableStateOf("") }
     var response by remember { mutableStateOf("سلام. من JARVIS هستم. فرمانت را بنویس یا بگو.") }
-    var busy by remember { mutableStateOf(false) }\n    var memoryReady by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var memoryReady by remember { mutableStateOf(false) }
     var showProviderSettings by remember { mutableStateOf(false) }
     var providerName by remember { mutableStateOf("Provider 1") }
     var baseUrl by remember { mutableStateOf("") }
@@ -81,7 +82,9 @@ private fun JarvisScreen() {
     var pairingCode by remember { mutableStateOf("") }
     var cloudStatus by remember { mutableStateOf(if (cloudMemory.isPaired()) "دستگاه جفت شده است." else "حافظه ابری متصل نیست.") }
     var ttsReady by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()\n\n    LaunchedEffect(memory, memoryRepository) {\n        memoryRepository.importLegacy(memory.read())\n        memoryReady = true\n    }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(memory, memoryRepository) {\n        memoryRepository.importLegacy(memory.read())\n        memoryReady = true\n    }
 
     val tts = remember(context) {
         TextToSpeech(context) { status -> ttsReady = status == TextToSpeech.SUCCESS }
@@ -96,7 +99,8 @@ private fun JarvisScreen() {
     }
 
     fun executeCommand(text: String) {
-        if (text.isBlank() || busy) return\n        if (!memoryReady) { response = "در حال آماده‌سازی حافظه..."; return }
+        if (text.isBlank() || busy) return
+        if (!memoryReady) { response = "در حال آماده‌سازی حافظه..."; return }
         // Fast path first: deterministic local Android actions never wait for an AI network call.
         val local = fastRouter.execute(text)
         if (local.success) {

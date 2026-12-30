@@ -1,0 +1,80 @@
+package com.jarvis.assistant.ai
+
+import android.app.DownloadManager
+import android.content.Context
+import android.database.Cursor
+import android.net.Uri
+import java.io.File
+
+enum class ModelDownloadState { NOT_DOWNLOADED, QUEUED, DOWNLOADING, PAUSED, COMPLETE, FAILED }
+data class ModelDownloadStatus(
+    val state: ModelDownloadState, val downloadedBytes: Long = 0, val totalBytes: Long = -1,
+    val message: String = ""
+) {
+    val progress: Float? get() = if (totalBytes > 0) (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else null
+}
+
+class LocalModelManager(context: Context) {
+    private val app = context.applicationContext
+    private val downloads = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+    private val prefs = app.getSharedPreferences("jarvis_local_models", Context.MODE_PRIVATE)
+    private val modelDir: File = app.getExternalFilesDir("models") ?: File(app.filesDir, "models")
+    fun modelFile(spec: LocalModelSpec) = File(modelDir, spec.fileName)
+    fun isDownloaded(spec: LocalModelSpec): Boolean = modelFile(spec).let { it.isFile && it.length() > 0L }
+
+    fun download(spec: LocalModelSpec): Long {
+        if (isDownloaded(spec)) return -1L
+        modelDir.mkdirs()
+        val request = DownloadManager.Request(Uri.parse(spec.downloadUrl))
+            .setTitle("JARVIS · ${spec.name}")
+            .setDescription("Downloading local AI model")
+            .setMimeType("application/octet-stream")
+            .setAllowedOverMetered(true)
+            .setAllowedOverRoaming(false)
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+            .setDestinationInExternalFilesDir(app, "models", spec.fileName)
+        val id = downloads.enqueue(request)
+        prefs.edit().putLong(key(spec.id), id).apply()
+        return id
+    }
+
+    fun status(spec: LocalModelSpec): ModelDownloadStatus {
+        val file = modelFile(spec)
+        if (file.isFile && file.length() > 0L)
+            return ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
+        val id = prefs.getLong(key(spec.id), -1L)
+        if (id < 0L) return ModelDownloadStatus(ModelDownloadState.NOT_DOWNLOADED)
+        var cursor: Cursor? = null
+        return try {
+            cursor = downloads.query(DownloadManager.Query().setFilterById(id))
+            if (cursor == null || !cursor.moveToFirst()) return ModelDownloadStatus(ModelDownloadState.FAILED, message = "دانلود در سیستم پیدا نشد.")
+            val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            val got = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+            val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+            when (status) {
+                DownloadManager.STATUS_PENDING -> ModelDownloadStatus(ModelDownloadState.QUEUED, got, total)
+                DownloadManager.STATUS_RUNNING -> ModelDownloadStatus(ModelDownloadState.DOWNLOADING, got, total)
+                DownloadManager.STATUS_PAUSED -> ModelDownloadStatus(ModelDownloadState.PAUSED, got, total, "دانلود موقتاً متوقف شده است.")
+                DownloadManager.STATUS_SUCCESSFUL -> if (file.isFile && file.length() > 0L)
+                    ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
+                else ModelDownloadStatus(ModelDownloadState.FAILED, message = "فایل دانلودشده معتبر نیست.")
+                DownloadManager.STATUS_FAILED -> {
+                    val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                    ModelDownloadStatus(ModelDownloadState.FAILED, got, total, "خطای دانلود: $reason")
+                }
+                else -> ModelDownloadStatus(ModelDownloadState.NOT_DOWNLOADED)
+            }
+        } catch (e: Exception) {
+            ModelDownloadStatus(ModelDownloadState.FAILED, message = e.message ?: "خطای بررسی دانلود")
+        } finally { cursor?.close() }
+    }
+
+    fun delete(spec: LocalModelSpec): Boolean {
+        val id = prefs.getLong(key(spec.id), -1L)
+        if (id >= 0L) downloads.remove(id)
+        prefs.edit().remove(key(spec.id)).apply()
+        val file = modelFile(spec)
+        return !file.exists() || file.delete()
+    }
+    private fun key(id: String) = "download_$id"
+}

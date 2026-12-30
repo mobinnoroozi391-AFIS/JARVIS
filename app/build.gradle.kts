@@ -42,7 +42,16 @@ dependencies {
     androidTestImplementation(composeBom)
     implementation("androidx.activity:activity-compose:1.10.1")
     // On-device LLM runtime: Kotlin API, CPU/GPU backends, no cloud dependency.
-    implementation(project(":local-llm"))
+    implementation(project(":local-llm")) {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
+        exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-android")
+    }
+    // Keep Kotlin 2.4 / coroutines 1.11 runtime-only so Room's KAPT processor sees
+    // the app's Kotlin 2.3-compatible compile classpath.
+    runtimeOnly("org.jetbrains.kotlin:kotlin-stdlib:2.4.0")
+    runtimeOnly("org.jetbrains.kotlin:kotlin-reflect:2.4.0")
+    runtimeOnly("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")

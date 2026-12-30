@@ -20,7 +20,7 @@ class LocalModelManager(context: Context) {
     private val prefs = app.getSharedPreferences("jarvis_local_models", Context.MODE_PRIVATE)
     private val modelDir: File = app.getExternalFilesDir("models") ?: File(app.filesDir, "models")
     fun modelFile(spec: LocalModelSpec) = File(modelDir, spec.fileName)
-    fun isDownloaded(spec: LocalModelSpec): Boolean = modelFile(spec).let { it.isFile && it.length() > 0L }
+    fun isDownloaded(spec: LocalModelSpec): Boolean = status(spec).state == ModelDownloadState.COMPLETE
 
     fun download(spec: LocalModelSpec): Long {
         if (isDownloaded(spec)) return -1L
@@ -40,9 +40,8 @@ class LocalModelManager(context: Context) {
 
     fun status(spec: LocalModelSpec): ModelDownloadStatus {
         val file = modelFile(spec)
-        if (file.isFile && file.length() > 0L)
-            return ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
         val id = prefs.getLong(key(spec.id), -1L)
+        if (id < 0L) return ModelDownloadStatus(ModelDownloadState.NOT_DOWNLOADED)
         if (id < 0L) return ModelDownloadStatus(ModelDownloadState.NOT_DOWNLOADED)
         var cursor: Cursor? = null
         return try {
@@ -55,9 +54,10 @@ class LocalModelManager(context: Context) {
                 DownloadManager.STATUS_PENDING -> ModelDownloadStatus(ModelDownloadState.QUEUED, got, total)
                 DownloadManager.STATUS_RUNNING -> ModelDownloadStatus(ModelDownloadState.DOWNLOADING, got, total)
                 DownloadManager.STATUS_PAUSED -> ModelDownloadStatus(ModelDownloadState.PAUSED, got, total, "دانلود موقتاً متوقف شده است.")
-                DownloadManager.STATUS_SUCCESSFUL -> if (file.isFile && file.length() > 0L)
-                    ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
-                else ModelDownloadStatus(ModelDownloadState.FAILED, message = "فایل دانلودشده معتبر نیست.")
+                DownloadManager.STATUS_SUCCESSFUL -> if (
+                    file.isFile && file.length() >= spec.approximateDownloadMb * 900_000L
+                ) ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
+                else ModelDownloadStatus(ModelDownloadState.FAILED, message = "فایل دانلود ناقص یا نامعتبر است؛ دوباره دانلود کن.")
                 DownloadManager.STATUS_FAILED -> {
                     val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
                     ModelDownloadStatus(ModelDownloadState.FAILED, got, total, "خطای دانلود: $reason")

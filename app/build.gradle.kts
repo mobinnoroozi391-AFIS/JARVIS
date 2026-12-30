@@ -35,6 +35,8 @@ dependencies {
     implementation(composeBom)
     androidTestImplementation(composeBom)
     implementation("androidx.activity:activity-compose:1.10.1")
+    // On-device LLM runtime: Kotlin API, CPU/GPU backends, no cloud dependency.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")

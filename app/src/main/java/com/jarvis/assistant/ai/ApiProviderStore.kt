@@ -3,13 +3,22 @@ package com.jarvis.assistant.ai
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import com.jarvis.assistant.security.SecurePreferences
 
-/** Stores provider order locally. API keys stay on this device and are never synced as memory. */
+/** API provider configuration and credentials encrypted with an Android Keystore key. */
 class ApiProviderStore(context: Context) {
-    private val prefs = context.getSharedPreferences("jarvis_ai_providers", Context.MODE_PRIVATE)
+    private val secure = SecurePreferences(context, "jarvis_ai_providers_secure")
+
+    init {
+        val legacy = context.getSharedPreferences("jarvis_ai_providers", Context.MODE_PRIVATE)
+        if (secure.getString("providers") == null) {
+            legacy.getString("providers", null)?.let { secure.putString("providers", it) }
+        }
+        legacy.edit().clear().apply()
+    }
 
     fun getAll(): List<ApiProviderConfig> = runCatching {
-        val array = JSONArray(prefs.getString("providers", "[]"))
+        val array = JSONArray(secure.getString("providers", "[]"))
         (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
             ApiProviderConfig(
@@ -34,6 +43,6 @@ class ApiProviderStore(context: Context) {
                 put("priority", p.priority); put("timeout", p.timeoutMs)
             })
         }
-        prefs.edit().putString("providers", array.toString()).apply()
+        secure.putString("providers", array.toString())
     }
 }

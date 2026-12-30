@@ -1,27 +1,26 @@
 package com.jarvis.assistant.ai
 
-import com.jarvis.assistant.memory.JarvisMemory
 import com.jarvis.assistant.memory.MemoryKind
+import com.jarvis.assistant.memory.MemoryRepository
 
 sealed interface AssistantOutcome {
     data class Answer(val text: String, val source: String) : AssistantOutcome
     data class Failed(val reason: String) : AssistantOutcome
 }
 
-/**
- * Keeps the latency-sensitive path separate: deterministic Android actions should be attempted
- * before any remote model call. Unknown requests are sent to AI routing without blocking UI.
- */
+/** Main conversation uses Room as its single durable memory source. */
 class AssistantOrchestrator(
     private val router: AiRouter,
-    private val memory: JarvisMemory
+    private val memory: MemoryRepository
 ) {
     suspend fun answerUnknownCommand(command: String): AssistantOutcome {
-        val context = memory.read().take(12).joinToString("\n") { "- ${it.text}" }
+        val recent = memory.recent(12)
+        val context = recent.joinToString("\n") { "- [${it.kind}] ${it.text}" }
         val prompt = buildString {
-            append("User request: ").append(command)
-            if (context.isNotBlank()) append("\nRelevant saved context (may be incomplete):\n").append(context)
-            append("\nIf this requires device action, explain the required tool/action clearly. Never claim execution.")
+            append("You are JARVIS, a personal assistant. Respond naturally in the user's language.")
+            append("\nUser request: ").append(command)
+            if (context.isNotBlank()) append("\nRelevant saved memory:\n").append(context)
+            append("\nDo not claim to have performed device actions unless a device tool returned verified success.")
         }
         val result = router.answer(prompt)
         return result.fold(

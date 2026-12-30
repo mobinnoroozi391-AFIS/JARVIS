@@ -1,6 +1,7 @@
 package com.jarvis.assistant.memory
 
 import android.content.Context
+import com.jarvis.assistant.security.SecurePreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -12,27 +13,41 @@ data class PairingResult(val deviceId: String, val token: String, val expiresAt:
 data class MemoryPage(val items: List<StoredMemory>, val nextCursor: String)
 
 class CloudMemoryClient(context: Context) {
-    private val prefs = context.getSharedPreferences("jarvis_cloud_memory", Context.MODE_PRIVATE)
+    private val prefs = SecurePreferences(context, "jarvis_cloud_memory_secure")
+
+    init {
+        val legacy = context.getSharedPreferences("jarvis_cloud_memory", Context.MODE_PRIVATE)
+        listOf("base_url", "pairing_code", "token", "device_id").forEach { key ->
+            if (prefs.getString(key) == null) legacy.getString(key, null)?.let { prefs.putString(key, it) }
+        }
+        legacy.edit().clear().apply()
+    }
 
     fun configure(workerBaseUrl: String, pairingCode: String) {
         val base = workerBaseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "HTTPS required" }
-        prefs.edit().putString("base_url", base).putString("pairing_code", pairingCode.trim()).apply()
+        require(pairingCode.length >= 16) { "Pairing code must contain at least 16 characters" }
+        prefs.putString("base_url", base)
+        prefs.putString("pairing_code", pairingCode.trim())
     }
 
-    fun isPaired(): Boolean = !prefs.getString("token", null).isNullOrBlank()
+    fun isPaired(): Boolean = !prefs.getString("token").isNullOrBlank()
     fun workerUrl(): String = prefs.getString("base_url", "") ?: ""
-    fun clearPairing() { prefs.edit().remove("token").remove("device_id").remove("pairing_code").apply() }
+    fun clearPairing() {
+        prefs.remove("token"); prefs.remove("device_id"); prefs.remove("pairing_code")
+    }
 
     suspend fun pair(deviceLabel: String): Result<PairingResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val base = requireNotNull(prefs.getString("base_url", null)) { "Worker URL not configured" }
-            val code = requireNotNull(prefs.getString("pairing_code", null)) { "Pairing code not configured" }
-            val deviceId = prefs.getString("device_id", null) ?: java.util.UUID.randomUUID().toString()
+            val base = requireNotNull(prefs.getString("base_url")) { "Worker URL not configured" }
+            val code = requireNotNull(prefs.getString("pairing_code")) { "Pairing code not configured" }
+            val deviceId = prefs.getString("device_id") ?: java.util.UUID.randomUUID().toString()
             val response = request("$base/v1/pair", "POST",
                 JSONObject().put("pairingCode", code).put("deviceId", deviceId).put("label", deviceLabel).toString(), null)
             val result = PairingResult(response.getString("deviceId"), response.getString("token"), response.getLong("expiresAt"))
-            prefs.edit().putString("device_id", result.deviceId).putString("token", result.token).remove("pairing_code").apply()
+            prefs.putString("device_id", result.deviceId)
+            prefs.putString("token", result.token)
+            prefs.remove("pairing_code")
             result
         }
     }
@@ -40,8 +55,8 @@ class CloudMemoryClient(context: Context) {
     suspend fun upload(items: List<StoredMemory>): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             require(items.size <= 100) { "Maximum batch is 100" }
-            val base = requireNotNull(prefs.getString("base_url", null))
-            val token = requireNotNull(prefs.getString("token", null))
+            val base = requireNotNull(prefs.getString("base_url"))
+            val token = requireNotNull(prefs.getString("token"))
             val array = JSONArray()
             items.forEach { item ->
                 val value = JSONObject()
@@ -56,8 +71,8 @@ class CloudMemoryClient(context: Context) {
 
     suspend fun download(cursor: String, limit: Int = 100): Result<MemoryPage> = withContext(Dispatchers.IO) {
         runCatching {
-            val base = requireNotNull(prefs.getString("base_url", null))
-            val token = requireNotNull(prefs.getString("token", null))
+            val base = requireNotNull(prefs.getString("base_url"))
+            val token = requireNotNull(prefs.getString("token"))
             val encoded = java.net.URLEncoder.encode(cursor, Charsets.UTF_8.name())
             val response = request("$base/v1/memories?cursor=$encoded&limit=$limit", "GET", null, token)
             val array = response.optJSONArray("items") ?: JSONArray()

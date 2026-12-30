@@ -30,6 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.jarvis.assistant.ai.AiRouter
+import com.jarvis.assistant.ai.ApiProviderConfig
+import com.jarvis.assistant.ai.ApiProviderStore
+import com.jarvis.assistant.ai.AssistantOrchestrator
+import com.jarvis.assistant.ai.DeviceProfile
+import com.jarvis.assistant.memory.JarvisMemory
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -37,10 +44,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     JarvisScreen()
                 }
             }
@@ -51,131 +55,134 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun JarvisScreen() {
     val context = LocalContext.current
-    val router = remember(context) { LocalCommandRouter(context.applicationContext) }
+    val appContext = remember(context) { context.applicationContext }
+    val fastRouter = remember(appContext) { LocalCommandRouter(appContext) }
+    val providerStore = remember(appContext) { ApiProviderStore(appContext) }
+    val memory = remember(appContext) { JarvisMemory(appContext) }
+    val aiRouter = remember(providerStore) { AiRouter(providerStore) { emptyList() } }
+    val orchestrator = remember(aiRouter, memory) { AssistantOrchestrator(aiRouter, memory) }
+    val device = remember(appContext) { DeviceProfile.detect(appContext) }
+
     var command by remember { mutableStateOf("") }
-    var response by remember {
-        mutableStateOf("سلام. من JARVIS هستم. فرمانت را بنویس یا دکمه فرمان صوتی را بزن.")
-    }
+    var response by remember { mutableStateOf("سلام. من JARVIS هستم. فرمانت را بنویس یا بگو.") }
+    var busy by remember { mutableStateOf(false) }
+    var showProviderSettings by remember { mutableStateOf(false) }
+    var providerName by remember { mutableStateOf("Provider 1") }
+    var baseUrl by remember { mutableStateOf("") }
+    var modelName by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
     var ttsReady by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     val tts = remember(context) {
-        TextToSpeech(context) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-        }
+        TextToSpeech(context) { status -> ttsReady = status == TextToSpeech.SUCCESS }
     }
-
-    DisposableEffect(tts) {
-        onDispose { tts.shutdown() }
-    }
-
+    DisposableEffect(tts) { onDispose { tts.shutdown() } }
     LaunchedEffect(ttsReady) {
-        if (ttsReady) {
-            val result = tts.setLanguage(Locale("fa", "IR"))
-            if (result == TextToSpeech.LANG_MISSING_DATA ||
-                result == TextToSpeech.LANG_NOT_SUPPORTED
-            ) {
-                response = "صدای فارسی روی این دستگاه در دسترس نیست؛ خروجی متنی فعال است."
-            }
-        }
+        if (ttsReady) tts.setLanguage(Locale("fa", "IR"))
+    }
+
+    fun speakIfReady(message: String) {
+        if (ttsReady) tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis-response")
     }
 
     fun executeCommand(text: String) {
-        val result = router.execute(text)
-        response = result.message
-        if (result.success && ttsReady) {
-            tts.speak(
-                "انجام شد. ${result.message}",
-                TextToSpeech.QUEUE_FLUSH,
-                null,
-                "jarvis-task-complete"
-            )
+        if (text.isBlank() || busy) return
+        // Fast path first: deterministic local Android actions never wait for an AI network call.
+        val local = fastRouter.execute(text)
+        if (local.success) {
+            response = local.message
+            speakIfReady("انجام شد. ${local.message}")
+            return
+        }
+        busy = true
+        response = "در حال بررسی درخواست با هوش مصنوعی..."
+        scope.launch {
+            val outcome = orchestrator.answerUnknownCommand(text)
+            response = when (outcome) {
+                is com.jarvis.assistant.ai.AssistantOutcome.Answer ->
+                    "${outcome.text}\n\nمنبع پاسخ: ${outcome.source}"
+                is com.jarvis.assistant.ai.AssistantOutcome.Failed ->
+                    "در حال حاضر مغز هوش مصنوعی در دسترس نیست: ${outcome.reason}\n" +
+                        "برای استفاده از API، مشخصات ارائه‌دهنده را از تنظیمات اضافه کن."
+            }
+            if (outcome is com.jarvis.assistant.ai.AssistantOutcome.Answer) speakIfReady(outcome.text)
+            busy = false
         }
     }
 
     val speechLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
+        ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val spoken = result.data
-            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            ?.firstOrNull()
-        if (!spoken.isNullOrBlank()) {
-            command = spoken
-            executeCommand(spoken)
-        } else {
-            response = "گفتار دریافت نشد. دوباره تلاش کن."
-        }
+        val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!spoken.isNullOrBlank()) { command = spoken; executeCommand(spoken) }
+        else response = "گفتار دریافت نشد. دوباره تلاش کن."
     }
-
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            startSpeechInput(context) { intent -> speechLauncher.launch(intent) }
-        } else {
-            response = "برای ورودی صوتی باید مجوز میکروفون را فعال کنی."
-        }
+        if (granted) startSpeechInput(context) { speechLauncher.launch(it) }
+        else response = "برای ورودی صوتی باید مجوز میکروفون را فعال کنی."
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("JARVIS", style = MaterialTheme.typography.headlineLarge)
-        Text("دستیار شخصی اندروید · نسخه 0.2.0")
+        Text("نسخه 0.3.0 · اجرای سریع محلی + مسیریابی هوش مصنوعی")
+        Text("دستگاه: ${device.manufacturer} ${device.model} · RAM: ${device.totalRamMb / 1024} GB · رده پیشنهادی: ${device.recommendedTier()}")
         OutlinedTextField(
-            value = command,
-            onValueChange = { command = it },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("فرمانت را بنویس") },
-            placeholder = { Text("مثلاً لطفاً تلگرام رو برام باز کن") },
-            singleLine = true
+            value = command, onValueChange = { command = it },
+            modifier = Modifier.fillMaxWidth(), label = { Text("فرمانت را بنویس") },
+            placeholder = { Text("مثلاً یک کار چندمرحله‌ای برایم انجام بده"), singleLine = true }
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = { executeCommand(command) }) {
-                Text("اجرا")
-            }
+            Button(enabled = !busy, onClick = { executeCommand(command) }) { Text(if (busy) "در حال اجرا..." else "اجرا") }
+            Button(enabled = !busy, onClick = {
+                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                if (granted) startSpeechInput(context) { speechLauncher.launch(it) }
+                else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }) { Text("فرمان صوتی") }
+        }
+        Button(onClick = { showProviderSettings = !showProviderSettings }) {
+            Text(if (showProviderSettings) "بستن تنظیمات API" else "تنظیم API هوش مصنوعی")
+        }
+        if (showProviderSettings) {
+            Text("ارائه‌دهنده OpenAI-compatible؛ آدرس پایه باید HTTPS باشد.")
+            OutlinedTextField(providerName, { providerName = it }, Modifier.fillMaxWidth(), label = { Text("نام ارائه‌دهنده") }, singleLine = true)
+            OutlinedTextField(baseUrl, { baseUrl = it }, Modifier.fillMaxWidth(), label = { Text("Base URL") }, singleLine = true)
+            OutlinedTextField(modelName, { modelName = it }, Modifier.fillMaxWidth(), label = { Text("نام مدل") }, singleLine = true)
+            OutlinedTextField(apiKey, { apiKey = it }, Modifier.fillMaxWidth(), label = { Text("API Key (فقط روی همین دستگاه)") }, singleLine = true)
             Button(onClick = {
-                val granted = ContextCompat.checkSelfPermission(
-                    context, Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-                if (granted) {
-                    startSpeechInput(context) { intent -> speechLauncher.launch(intent) }
-                } else {
-                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            }) {
-                Text("فرمان صوتی")
-            }
+                val current = providerStore.getAll().toMutableList()
+                current.removeAll { it.id == providerName.trim() }
+                current.add(ApiProviderConfig(
+                    id = providerName.trim().ifBlank { "provider-${System.currentTimeMillis()}" },
+                    displayName = providerName.trim().ifBlank { "Provider" },
+                    baseUrl = baseUrl.trim(), model = modelName.trim(), apiKey = apiKey,
+                    priority = current.size, enabled = true
+                ))
+                providerStore.replace(current)
+                response = "تنظیم API روی همین دستگاه ذخیره شد. برای فعال‌شدن، آدرس و مدل معتبر لازم است."
+            }) { Text("ذخیره API") }
+            Text("توجه: در این نسخه فقط اتصال OpenAI-compatible آماده است؛ کلیدها با حافظه مشترک همگام نمی‌شوند.")
         }
         Spacer(Modifier.height(4.dp))
         Text(response, style = MaterialTheme.typography.bodyLarge)
         Text(
-            "JARVIS پس از اجرای موفق فرمان، با صدای فارسی اعلام می‌کند «انجام شد». " +
-                "در این نسخه فقط چند فرمان مشخص برای باز کردن برنامه‌ها پشتیبانی می‌شود. " +
-                "درک آزاد و عمومی زبان، Hey JARVIS در پس‌زمینه و کنترل کامل دستگاه هنوز آماده نیست.",
+            "فرمان‌های قطعی ابتدا بدون اینترنت اجرا می‌شوند. درخواست‌های ناشناخته به APIهای فعال می‌روند. " +
+                "موتور مدل محلی و همگام‌سازی ابری هنوز به runtime و backend واقعی نیاز دارند.",
             style = MaterialTheme.typography.bodyMedium
         )
     }
 }
 
-private fun startSpeechInput(
-    context: android.content.Context,
-    launch: (Intent) -> Unit
-) {
+private fun startSpeechInput(context: android.content.Context, launch: (Intent) -> Unit) {
     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(
-            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-        )
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
         putExtra(RecognizerIntent.EXTRA_PROMPT, "فرمانت را بگو")
     }
-    try {
-        launch(intent)
-    } catch (_: Exception) {
-        // The device may not have a compatible speech recognition activity.
-    }
+    try { launch(intent) } catch (_: Exception) { /* Speech recognition activity unavailable. */ }
 }

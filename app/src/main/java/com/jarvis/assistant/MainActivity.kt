@@ -37,7 +37,6 @@ import com.jarvis.assistant.ai.AssistantOrchestrator
 import com.jarvis.assistant.ai.DeviceProfile
 import com.jarvis.assistant.ai.LocalModelCatalog
 import com.jarvis.assistant.ai.LocalModelManager
-import com.jarvis.assistant.ai.LocalModelSpec
 import com.jarvis.assistant.ai.ModelDownloadState
 import com.jarvis.assistant.ai.LiteRtLocalModelEngine
 import com.jarvis.assistant.memory.JarvisMemory
@@ -286,6 +285,7 @@ private fun LocalModelsPanel(
                 Text("${spec.name} · ${spec.tier}", style = MaterialTheme.typography.titleMedium)
                 Text("حجم تقریبی: ${spec.approximateDownloadMb} MB · RAM پیشنهادی: ${spec.recommendedMinRamMb / 1024} GB · مجوز: ${spec.license}")
                 Text(spec.description)
+                Text(if (profile.totalRamMb >= spec.recommendedMinRamMb) "سازگاری حافظه: مناسب بر اساس حداقل پیشنهادی" else "سازگاری حافظه: کمتر از حداقل پیشنهادی؛ دانلود ممکن است، اما بارگذاری غیرفعال است.")
                 Text("زبان‌های اعلام‌شده: فارسی و انگلیسی")
                 when (status.state) {
                     ModelDownloadState.NOT_DOWNLOADED -> Text("وضعیت: دانلود نشده")
@@ -307,7 +307,7 @@ private fun LocalModelsPanel(
                                     .onFailure { statusMessage = "شروع دانلود ناموفق بود: ${it.message}" }
                             }) { Text(if (status.state == ModelDownloadState.FAILED) "تلاش دوباره" else "دانلود") }
                     } else {
-                        Button(enabled = activeEngine?.id != "local:${spec.id}", onClick = {
+                        Button(enabled = profile.totalRamMb >= spec.recommendedMinRamMb && activeEngine?.id != "local:${spec.id}", onClick = {
                             scope.launch {
                                 onBusyChanged(true)
                                 try {

@@ -1,13 +1,102 @@
-const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"authorization,content-type","access-control-allow-methods":"GET,POST,DELETE,OPTIONS"}});
-const enc=new TextEncoder(),b64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
-async function sign(p,s){const k=await crypto.subtle.importKey("raw",enc.encode(s),{name:"HMAC",hash:"SHA-256"},false,["sign"]);const b=b64u(enc.encode(JSON.stringify(p)));return b+"."+b64u(await crypto.subtle.sign("HMAC",k,enc.encode(b)));}
-async function verify(t,s){try{const [b,g]=t.split("."),k=await crypto.subtle.importKey("raw",enc.encode(s),{name:"HMAC",hash:"SHA-256"},false,["verify"]),raw=Uint8Array.from(atob(g.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-g.length%4)%4)),c=>c.charCodeAt(0));if(!await crypto.subtle.verify("HMAC",k,raw,enc.encode(b)))return null;const p=JSON.parse(atob(b.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-b.length%4)%4)));return p.exp>Date.now()?p:null;}catch{return null;}}
-export default{async fetch(req,env){if(req.method==="OPTIONS")return new Response(null,{status:204,headers:{"access-control-allow-origin":"*","access-control-allow-headers":"authorization,content-type","access-control-allow-methods":"GET,POST,DELETE,OPTIONS"}});const u=new URL(req.url),p=u.pathname;try{
-if(req.method==="GET"&&p==="/health")return json({ok:true,service:"jarvis-memory-api",version:"1.0.0"});
-if(req.method==="POST"&&p==="/v1/pair"){const b=await req.json();if(typeof b.pairingCode!=="string"||b.pairingCode!==env.PAIRING_CODE)return json({error:"invalid_pairing_code"},401);const d=typeof b.deviceId==="string"&&b.deviceId.length<100?b.deviceId:crypto.randomUUID(),label=typeof b.label==="string"?b.label.slice(0,80):"Android device",n=Date.now();await env.DB.prepare("INSERT INTO devices(device_id,label,created_at,last_seen_at,revoked_at) VALUES(?,?,?,?,NULL) ON CONFLICT(device_id) DO UPDATE SET label=excluded.label,last_seen_at=excluded.last_seen_at,revoked_at=NULL").bind(d,label,n,n).run();return json({deviceId:d,token:await sign({sub:d,exp:n+2592000000},env.AUTH_SECRET),expiresAt:n+2592000000});}
-const h=req.headers.get("authorization")||"",c=h.startsWith("Bearer ")?await verify(h.slice(7),env.AUTH_SECRET):null;if(!c?.sub)return json({error:"unauthorized"},401);const dev=await env.DB.prepare("SELECT device_id FROM devices WHERE device_id=? AND revoked_at IS NULL").bind(c.sub).first();if(!dev)return json({error:"device_revoked"},401);await env.DB.prepare("UPDATE devices SET last_seen_at=? WHERE device_id=?").bind(Date.now(),c.sub).run();
-if(req.method==="POST"&&p==="/v1/memories"){const b=await req.json();if(!Array.isArray(b.items)||b.items.length>100)return json({error:"items_must_be_array_max_100"},400);const n=Date.now(),ids=[];for(const x of b.items){if(!x||typeof x.text!=="string"||!x.text.trim()||x.text.length>20000)continue;const k=["SHORT_TERM","LONG_TERM","OPERATIONAL"].includes(x.kind)?x.kind:"LONG_TERM",m=typeof x.id==="string"&&x.id.length<100?x.id:crypto.randomUUID();await env.DB.prepare("INSERT INTO memories(memory_id,kind,text,created_at,updated_at,version,deleted_at,source_device_id) VALUES(?,?,?,?,?,1,NULL,?) ON CONFLICT(memory_id) DO UPDATE SET kind=excluded.kind,text=excluded.text,updated_at=excluded.updated_at,version=memories.version+1,deleted_at=NULL,source_device_id=excluded.source_device_id WHERE excluded.updated_at>=memories.updated_at").bind(m,k,x.text.trim(),Number(x.createdAt)||n,Number(x.updatedAt)||n,c.sub).run();ids.push(m);}return json({accepted:ids.length,ids});}
-if(req.method==="GET"&&p==="/v1/memories"){const since=Math.max(0,Number(u.searchParams.get("since"))||0),limit=Math.min(100,Math.max(1,Number(u.searchParams.get("limit"))||50)),r=await env.DB.prepare("SELECT memory_id AS id,kind,text,created_at AS createdAt,updated_at AS updatedAt,version,deleted_at AS deletedAt FROM memories WHERE updated_at>? ORDER BY updated_at,memory_id LIMIT ?").bind(since,limit).all();return json({items:r.results||[],nextCursor:(r.results||[]).length?Math.max(...r.results.map(x=>x.updatedAt)):since});}
-if(req.method==="DELETE"&&p.startsWith("/v1/memories/")){const m=decodeURIComponent(p.slice("/v1/memories/".length)),n=Date.now();await env.DB.prepare("UPDATE memories SET deleted_at=?,updated_at=?,version=version+1,source_device_id=? WHERE memory_id=?").bind(n,n,c.sub,m).run();return json({deleted:true,id:m});}
-if(req.method==="GET"&&p==="/v1/devices"){const r=await env.DB.prepare("SELECT device_id AS deviceId,label,created_at AS createdAt,last_seen_at AS lastSeenAt,revoked_at AS revokedAt FROM devices ORDER BY created_at").all();return json({devices:r.results||[]});}
-return json({error:"not_found"},404);}catch(e){return json({error:"internal_error",detail:String(e).slice(0,200)},500);}}};
+const enc = new TextEncoder();
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+const b64u = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+const unb64u = value => Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)), c => c.charCodeAt(0));
+async function mac(value, secret) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const body = b64u(enc.encode(JSON.stringify(value)));
+  return body + "." + b64u(await crypto.subtle.sign("HMAC", key, enc.encode(body)));
+}
+async function auth(token, secret) {
+  try {
+    const [body, signature] = token.split(".");
+    if (!body || !signature) return null;
+    const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    if (!await crypto.subtle.verify("HMAC", key, unb64u(signature), enc.encode(body))) return null;
+    const value = JSON.parse(new TextDecoder().decode(unb64u(body)));
+    return value.exp > Date.now() && value.sub && value.aid ? value : null;
+  } catch { return null; }
+}
+async function hash(value) {
+  return b64u(await crypto.subtle.digest("SHA-256", enc.encode(value)));
+}
+function cursorEncode(t, id) { return b64u(enc.encode(JSON.stringify({ t, id }))); }
+function cursorDecode(value) {
+  if (!value) return { t: 0, id: "" };
+  try { const x = JSON.parse(new TextDecoder().decode(unb64u(value))); return { t: Math.max(0, Number(x.t) || 0), id: String(x.id || "") }; }
+  catch { return { t: 0, id: "" }; }
+}
+export default {
+ async fetch(request, env) {
+  const url = new URL(request.url), path = url.pathname, now = Date.now();
+  try {
+   if (request.method === "GET" && path === "/health") {
+    const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('devices','memories','accounts')").first();
+    return json({ ok: row?.n === 3, service: "jarvis-memory-api", version: "2.0.0" });
+   }
+   if (request.method === "POST" && path === "/v1/pair") {
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const bucket = "pair:" + ip;
+    const limit = await env.DB.prepare("INSERT INTO rate_limits(bucket,window_started_at,hits) VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN ?-window_started_at>600000 THEN 1 ELSE hits+1 END,window_started_at=CASE WHEN ?-window_started_at>600000 THEN ? ELSE window_started_at END RETURNING hits").bind(bucket, now, now, now, now).first();
+    if ((limit?.hits || 0) > 8) return json({ error: "rate_limited" }, 429);
+    const body = await request.json();
+    if (typeof body.pairingCode !== "string" || body.pairingCode.length < 16 || body.pairingCode.length > 256) return json({ error: "invalid_pairing_code" }, 401);
+    const expected = await hash(env.PAIRING_CODE);
+    if (await hash(body.pairingCode) !== expected) return json({ error: "invalid_pairing_code" }, 401);
+    const deviceId = typeof body.deviceId === "string" && /^[a-zA-Z0-9._:-]{8,100}$/.test(body.deviceId) ? body.deviceId : crypto.randomUUID();
+    const label = typeof body.label === "string" ? body.label.trim().slice(0, 80) || "Android device" : "Android device";
+    await env.DB.prepare("INSERT INTO accounts(account_id,created_at) VALUES(?,?) ON CONFLICT(account_id) DO NOTHING").bind(env.ACCOUNT_ID, now).run();
+    await env.DB.prepare("INSERT INTO devices(device_id,account_id,label,created_at,last_seen_at,revoked_at) VALUES(?,?,?,?,?,NULL) ON CONFLICT(device_id) DO UPDATE SET account_id=excluded.account_id,label=excluded.label,last_seen_at=excluded.last_seen_at,revoked_at=NULL").bind(deviceId, env.ACCOUNT_ID, label, now, now).run();
+    return json({ deviceId, token: await mac({ sub: deviceId, aid: env.ACCOUNT_ID, exp: now + 2592000000 }, env.AUTH_SECRET), expiresAt: now + 2592000000 });
+   }
+   const header = request.headers.get("authorization") || "";
+   const claims = header.startsWith("Bearer ") ? await auth(header.slice(7), env.AUTH_SECRET) : null;
+   if (!claims) return json({ error: "unauthorized" }, 401);
+   const device = await env.DB.prepare("SELECT device_id FROM devices WHERE device_id=? AND account_id=? AND revoked_at IS NULL").bind(claims.sub, claims.aid).first();
+   if (!device) return json({ error: "device_revoked" }, 401);
+   await env.DB.prepare("UPDATE devices SET last_seen_at=? WHERE device_id=? AND account_id=?").bind(now, claims.sub, claims.aid).run();
+
+   if (request.method === "POST" && path === "/v1/memories") {
+    const body = await request.json();
+    if (!Array.isArray(body.items) || body.items.length > 100) return json({ error: "items_must_be_array_max_100" }, 400);
+    const accepted = [];
+    for (const item of body.items) {
+     if (!item || typeof item.id !== "string" || item.id.length > 100 || typeof item.text !== "string" || !item.text.trim() || item.text.length > 20000) continue;
+     const kind = ["SHORT_TERM", "LONG_TERM", "OPERATIONAL"].includes(item.kind) ? item.kind : "LONG_TERM";
+     const created = Number.isSafeInteger(item.createdAt) && item.createdAt > 0 ? item.createdAt : now;
+     const updated = Number.isSafeInteger(item.updatedAt) && item.updatedAt > 0 ? item.updatedAt : now;
+     await env.DB.prepare("INSERT INTO memories(memory_id,account_id,kind,text,created_at,updated_at,version,deleted_at,source_device_id) VALUES(?,?,?,?,?,?,1,NULL,?) ON CONFLICT(memory_id) DO UPDATE SET kind=excluded.kind,text=excluded.text,updated_at=excluded.updated_at,version=memories.version+1,deleted_at=NULL,source_device_id=excluded.source_device_id WHERE memories.account_id=excluded.account_id AND excluded.updated_at>memories.updated_at").bind(item.id, claims.aid, kind, item.text.trim(), created, updated, claims.sub).run();
+     accepted.push(item.id);
+    }
+    return json({ accepted: accepted.length, ids: accepted });
+   }
+   if (request.method === "GET" && path === "/v1/memories") {
+    const cursor = cursorDecode(url.searchParams.get("cursor"));
+    const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit")) || 50));
+    const result = await env.DB.prepare("SELECT memory_id AS id,kind,text,created_at AS createdAt,updated_at AS updatedAt,version,deleted_at AS deletedAt FROM memories WHERE account_id=? AND (updated_at>? OR (updated_at=? AND memory_id>?)) ORDER BY updated_at,memory_id LIMIT ?").bind(claims.aid, cursor.t, cursor.t, cursor.id, limit).all();
+    const items = result.results || [];
+    const last = items.at(-1);
+    return json({ items, nextCursor: last ? cursorEncode(last.updatedAt, last.id) : url.searchParams.get("cursor") || "" });
+   }
+   if (request.method === "DELETE" && path.startsWith("/v1/memories/")) {
+    const id = decodeURIComponent(path.slice("/v1/memories/".length));
+    if (!id || id.length > 100) return json({ error: "invalid_id" }, 400);
+    await env.DB.prepare("UPDATE memories SET deleted_at=?,updated_at=?,version=version+1,source_device_id=? WHERE memory_id=? AND account_id=?").bind(now, now, claims.sub, id, claims.aid).run();
+    return json({ deleted: true, id });
+   }
+   if (request.method === "GET" && path === "/v1/devices") {
+    const result = await env.DB.prepare("SELECT device_id AS deviceId,label,created_at AS createdAt,last_seen_at AS lastSeenAt,revoked_at AS revokedAt FROM devices WHERE account_id=? ORDER BY created_at").bind(claims.aid).all();
+    return json({ devices: result.results || [] });
+   }
+   if (request.method === "POST" && path.startsWith("/v1/devices/") && path.endsWith("/revoke")) {
+    const id = decodeURIComponent(path.slice("/v1/devices/".length, -"/revoke".length));
+    if (!id || id === claims.sub) return json({ error: "cannot_revoke_current_device" }, 400);
+    await env.DB.prepare("UPDATE devices SET revoked_at=? WHERE device_id=? AND account_id=? AND revoked_at IS NULL").bind(now, id, claims.aid).run();
+    return json({ revoked: true, deviceId: id });
+   }
+   return json({ error: "not_found" }, 404);
+  } catch (error) {
+   return json({ error: "internal_error", detail: String(error).slice(0, 160) }, 500);
+  }
+ }
+};

@@ -106,24 +106,29 @@ private fun JarvisScreen() {
         if (!memoryReady) { response = "در حال آماده‌سازی حافظه..."; return }
         // Fast path first: deterministic local Android actions never wait for an AI network call.
         val local = fastRouter.execute(text)
-        if (local.success) {
+        if (local.handled) {
             response = local.message
-            speakIfReady("انجام شد. ${local.message}")
+            if (local.success) speakIfReady(local.message)
             return
         }
         busy = true
         response = "در حال بررسی درخواست با هوش مصنوعی..."
         scope.launch {
-            val outcome = orchestrator.answerUnknownCommand(text)
-            response = when (outcome) {
-                is com.jarvis.assistant.ai.AssistantOutcome.Answer ->
-                    "${outcome.text}\n\nمنبع پاسخ: ${outcome.source}"
-                is com.jarvis.assistant.ai.AssistantOutcome.Failed ->
-                    "در حال حاضر مغز هوش مصنوعی در دسترس نیست: ${outcome.reason}\n" +
-                        "برای استفاده از API، مشخصات ارائه‌دهنده را از تنظیمات اضافه کن."
+            try {
+                val outcome = orchestrator.answerUnknownCommand(text)
+                response = when (outcome) {
+                    is com.jarvis.assistant.ai.AssistantOutcome.Answer ->
+                        "${outcome.text}\n\nمنبع پاسخ: ${outcome.source}"
+                    is com.jarvis.assistant.ai.AssistantOutcome.Failed ->
+                        "در حال حاضر مغز هوش مصنوعی در دسترس نیست: ${outcome.reason}\n" +
+                            "برای استفاده از API، مشخصات ارائه‌دهنده را از تنظیمات اضافه کن."
+                }
+                if (outcome is com.jarvis.assistant.ai.AssistantOutcome.Answer) speakIfReady(outcome.text)
+            } catch (e: Exception) {
+                response = "خطای اجرای درخواست: ${e.message ?: "خطای نامشخص"}"
+            } finally {
+                busy = false
             }
-            if (outcome is com.jarvis.assistant.ai.AssistantOutcome.Answer) speakIfReady(outcome.text)
-            busy = false
         }
     }
 

@@ -66,12 +66,12 @@ private fun JarvisScreen() {
     val memoryRepository = remember(appContext) { MemoryRepository(appContext) }
     val syncCoordinator = remember(appContext) { MemorySyncCoordinator(appContext, memoryRepository, cloudMemory) }
     val aiRouter = remember(providerStore) { AiRouter(providerStore) { emptyList() } }
-    val orchestrator = remember(aiRouter, memory) { AssistantOrchestrator(aiRouter, memory) }
+    val orchestrator = remember(aiRouter, memoryRepository) { AssistantOrchestrator(aiRouter, memoryRepository) }
     val device = remember(appContext) { DeviceProfile.detect(appContext) }
 
     var command by remember { mutableStateOf("") }
     var response by remember { mutableStateOf("سلام. من JARVIS هستم. فرمانت را بنویس یا بگو.") }
-    var busy by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }\n    var memoryReady by remember { mutableStateOf(false) }
     var showProviderSettings by remember { mutableStateOf(false) }
     var providerName by remember { mutableStateOf("Provider 1") }
     var baseUrl by remember { mutableStateOf("") }
@@ -81,7 +81,7 @@ private fun JarvisScreen() {
     var pairingCode by remember { mutableStateOf("") }
     var cloudStatus by remember { mutableStateOf(if (cloudMemory.isPaired()) "دستگاه جفت شده است." else "حافظه ابری متصل نیست.") }
     var ttsReady by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val scope = rememberCoroutineScope()\n\n    LaunchedEffect(memory, memoryRepository) {\n        memoryRepository.importLegacy(memory.read())\n        memoryReady = true\n    }
 
     val tts = remember(context) {
         TextToSpeech(context) { status -> ttsReady = status == TextToSpeech.SUCCESS }
@@ -96,7 +96,7 @@ private fun JarvisScreen() {
     }
 
     fun executeCommand(text: String) {
-        if (text.isBlank() || busy) return
+        if (text.isBlank() || busy) return\n        if (!memoryReady) { response = "در حال آماده‌سازی حافظه..."; return }
         // Fast path first: deterministic local Android actions never wait for an AI network call.
         val local = fastRouter.execute(text)
         if (local.success) {
@@ -139,7 +139,7 @@ private fun JarvisScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("JARVIS", style = MaterialTheme.typography.headlineLarge)
-        Text("نسخه 0.5.0 · اجرای محلی + مسیریابی هوش مصنوعی + حافظه ابری")
+        Text("نسخه 0.6.0 · حافظه Room + رمزنگاری Keystore + مسیریابی هوش مصنوعی")
         Text("دستگاه: ${device.manufacturer} ${device.model} · RAM: ${device.totalRamMb / 1024} GB · رده پیشنهادی: ${device.recommendedTier()}")
         OutlinedTextField(
             value = command, onValueChange = { command = it },
@@ -147,7 +147,7 @@ private fun JarvisScreen() {
             placeholder = { Text("مثلاً یک کار چندمرحله‌ای برایم انجام بده") }, singleLine = true
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(enabled = !busy, onClick = { executeCommand(command) }) { Text(if (busy) "در حال اجرا..." else "اجرا") }
+            Button(enabled = !busy && memoryReady, onClick = { executeCommand(command) }) { Text(if (busy) "در حال اجرا..." else "اجرا") }
             Button(enabled = !busy, onClick = {
                 val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                 if (granted) startSpeechInput(context) { speechLauncher.launch(it) }

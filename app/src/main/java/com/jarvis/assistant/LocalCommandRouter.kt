@@ -5,12 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 
-data class CommandResult(val success: Boolean, val message: String)
+data class CommandResult(val success: Boolean, val message: String, val handled: Boolean = false)
 
 class LocalCommandRouter(private val context: Context) {
     fun execute(rawCommand: String): CommandResult {
         val command = normalize(rawCommand)
-        if (command.isBlank()) return CommandResult(false, "لطفاً فرمانت را بگو یا بنویس.")
+        if (command.isBlank()) return CommandResult(false, "لطفاً فرمانت را بگو یا بنویس.", handled = true)
 
         if (containsAny(command, "تنظیمات", "settings")) {
             return launchIntent(Intent(Settings.ACTION_SETTINGS), "تنظیمات دستگاه")
@@ -43,23 +43,23 @@ class LocalCommandRouter(private val context: Context) {
             AppTarget(listOf("فروشگاه", "play store", "گوگل پلی"), "com.android.vending", "گوگل پلی")
         )
         val target = targets.firstOrNull { item -> item.keywords.any { command.contains(normalize(it)) } }
-            ?: return CommandResult(false, "این فرمان هنوز به ابزار اجرایی متصل نیست؛ هیچ اقدامی انجام نشد.")
+            ?: return CommandResult(false, "این فرمان هنوز به ابزار اجرایی متصل نیست؛ هیچ اقدامی انجام نشد.", handled = false)
 
         val launchIntent = context.packageManager.getLaunchIntentForPackage(target.packageName)
-            ?: return CommandResult(false, "${target.label} نصب نیست یا امکان اجرای آن وجود ندارد.")
+            ?: return CommandResult(false, "${target.label} نصب نیست یا امکان اجرای آن وجود ندارد.", handled = true)
         return launchIntent(launchIntent, target.label)
     }
 
     private fun launchIntent(intent: Intent, label: String): CommandResult = try {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (intent.resolveActivity(context.packageManager) == null) {
-            CommandResult(false, "برای بازکردن $label برنامه سازگار پیدا نشد.")
+            CommandResult(false, "برای بازکردن $label برنامه سازگار پیدا نشد.", handled = true)
         } else {
             context.startActivity(intent)
-            CommandResult(true, "$label را باز کردم.")
+            CommandResult(true, "$label را باز کردم.", handled = true)
         }
     } catch (e: Exception) {
-        CommandResult(false, "بازکردن $label ناموفق بود: ${e.message ?: "خطای اندروید"}")
+        CommandResult(false, "بازکردن $label ناموفق بود: ${e.message ?: "خطای اندروید"}", handled = true)
     }
 
     private fun containsAny(command: String, vararg words: String) =

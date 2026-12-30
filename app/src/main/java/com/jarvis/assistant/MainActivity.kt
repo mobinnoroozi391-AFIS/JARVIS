@@ -36,6 +36,9 @@ import com.jarvis.assistant.ai.ApiProviderStore
 import com.jarvis.assistant.ai.AssistantOrchestrator
 import com.jarvis.assistant.ai.DeviceProfile
 import com.jarvis.assistant.memory.JarvisMemory
+import com.jarvis.assistant.memory.CloudMemoryClient
+import com.jarvis.assistant.memory.MemoryRepository
+import com.jarvis.assistant.memory.MemorySyncCoordinator
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -59,6 +62,9 @@ private fun JarvisScreen() {
     val fastRouter = remember(appContext) { LocalCommandRouter(appContext) }
     val providerStore = remember(appContext) { ApiProviderStore(appContext) }
     val memory = remember(appContext) { JarvisMemory(appContext) }
+    val cloudMemory = remember(appContext) { CloudMemoryClient(appContext) }
+    val memoryRepository = remember(appContext) { MemoryRepository(appContext) }
+    val syncCoordinator = remember(appContext) { MemorySyncCoordinator(appContext, memoryRepository, cloudMemory) }
     val aiRouter = remember(providerStore) { AiRouter(providerStore) { emptyList() } }
     val orchestrator = remember(aiRouter, memory) { AssistantOrchestrator(aiRouter, memory) }
     val device = remember(appContext) { DeviceProfile.detect(appContext) }
@@ -71,6 +77,9 @@ private fun JarvisScreen() {
     var baseUrl by remember { mutableStateOf("") }
     var modelName by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
+    var workerUrl by remember { mutableStateOf(cloudMemory.workerUrl()) }
+    var pairingCode by remember { mutableStateOf("") }
+    var cloudStatus by remember { mutableStateOf(if (cloudMemory.isPaired()) "دستگاه جفت شده است." else "حافظه ابری متصل نیست.") }
     var ttsReady by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -130,7 +139,7 @@ private fun JarvisScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("JARVIS", style = MaterialTheme.typography.headlineLarge)
-        Text("نسخه 0.3.0 · اجرای سریع محلی + مسیریابی هوش مصنوعی")
+        Text("نسخه 0.5.0 · اجرای محلی + مسیریابی هوش مصنوعی + حافظه ابری")
         Text("دستگاه: ${device.manufacturer} ${device.model} · RAM: ${device.totalRamMb / 1024} GB · رده پیشنهادی: ${device.recommendedTier()}")
         OutlinedTextField(
             value = command, onValueChange = { command = it },
@@ -147,6 +156,31 @@ private fun JarvisScreen() {
         }
         Button(onClick = { showProviderSettings = !showProviderSettings }) {
             Text(if (showProviderSettings) "بستن تنظیمات API" else "تنظیم API هوش مصنوعی")
+        }
+        Text("حافظه ابری: " + cloudStatus)
+        OutlinedTextField(value = workerUrl, onValueChange = { workerUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("آدرس Worker حافظه") }, singleLine = true)
+        OutlinedTextField(value = pairingCode, onValueChange = { pairingCode = it }, modifier = Modifier.fillMaxWidth(), label = { Text("کد جفت‌سازی") }, singleLine = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(enabled = !busy, onClick = {
+                try {
+                    cloudMemory.configure(workerUrl, pairingCode)
+                    busy = true
+                    scope.launch {
+                        val result = cloudMemory.pair(device.manufacturer + " " + device.model)
+                        cloudStatus = result.fold({ "جفت‌سازی انجام شد." }, { "خطای جفت‌سازی: " + (it.message ?: "نامشخص") })
+                        pairingCode = ""
+                        busy = false
+                    }
+                } catch (e: Exception) { cloudStatus = "تنظیمات نامعتبر: " + (e.message ?: "") }
+            }) { Text("جفت‌سازی") }
+            Button(enabled = !busy && cloudMemory.isPaired(), onClick = {
+                busy = true
+                scope.launch {
+                    val result = syncCoordinator.sync()
+                    cloudStatus = result.fold({ "همگام‌سازی: ارسال " + it.uploaded + "، دریافت " + it.downloaded }, { "خطای همگام‌سازی: " + (it.message ?: "نامشخص") })
+                    busy = false
+                }
+            }) { Text("همگام‌سازی") }
         }
         if (showProviderSettings) {
             Text("ارائه‌دهنده OpenAI-compatible؛ آدرس پایه باید HTTPS باشد.")

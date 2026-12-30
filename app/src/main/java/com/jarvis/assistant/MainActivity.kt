@@ -38,7 +38,7 @@ import com.jarvis.assistant.ai.DeviceProfile
 import com.jarvis.assistant.ai.LocalModelCatalog
 import com.jarvis.assistant.ai.LocalModelManager
 import com.jarvis.assistant.ai.ModelDownloadState
-import com.jarvis.assistant.ai.LiteRtLocalModelEngine
+import com.jarvis.assistant.ai.LocalModelAdapter
 import com.jarvis.assistant.memory.JarvisMemory
 import com.jarvis.assistant.memory.CloudMemoryClient
 import com.jarvis.assistant.memory.MemoryRepository
@@ -71,7 +71,7 @@ private fun JarvisScreen() {
     val memoryRepository = remember(appContext) { MemoryRepository(appContext) }
     val syncCoordinator = remember(appContext) { MemorySyncCoordinator(appContext, memoryRepository, cloudMemory) }
     val localModelManager = remember(appContext) { LocalModelManager(appContext) }
-    var activeLocalEngine by remember { mutableStateOf<LiteRtLocalModelEngine?>(null) }
+    var activeLocalEngine by remember { mutableStateOf<LocalModelAdapter?>(null) }
     val aiRouter = remember(providerStore) { AiRouter(providerStore) { activeLocalEngine?.let { listOf(it) } ?: emptyList() } }
     val orchestrator = remember(aiRouter, memoryRepository) { AssistantOrchestrator(aiRouter, memoryRepository) }
     val device = remember(appContext) { DeviceProfile.detect(appContext) }

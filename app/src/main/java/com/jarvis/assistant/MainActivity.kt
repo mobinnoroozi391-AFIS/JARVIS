@@ -35,11 +35,17 @@ import com.jarvis.assistant.ai.ApiProviderConfig
 import com.jarvis.assistant.ai.ApiProviderStore
 import com.jarvis.assistant.ai.AssistantOrchestrator
 import com.jarvis.assistant.ai.DeviceProfile
+import com.jarvis.assistant.ai.LocalModelCatalog
+import com.jarvis.assistant.ai.LocalModelManager
+import com.jarvis.assistant.ai.LocalModelSpec
+import com.jarvis.assistant.ai.ModelDownloadState
+import com.jarvis.assistant.ai.LiteRtLocalModelEngine
 import com.jarvis.assistant.memory.JarvisMemory
 import com.jarvis.assistant.memory.CloudMemoryClient
 import com.jarvis.assistant.memory.MemoryRepository
 import com.jarvis.assistant.memory.MemorySyncCoordinator
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -65,7 +71,9 @@ private fun JarvisScreen() {
     val cloudMemory = remember(appContext) { CloudMemoryClient(appContext) }
     val memoryRepository = remember(appContext) { MemoryRepository(appContext) }
     val syncCoordinator = remember(appContext) { MemorySyncCoordinator(appContext, memoryRepository, cloudMemory) }
-    val aiRouter = remember(providerStore) { AiRouter(providerStore) { emptyList() } }
+    val localModelManager = remember(appContext) { LocalModelManager(appContext) }
+    var activeLocalEngine by remember { mutableStateOf<LiteRtLocalModelEngine?>(null) }
+    val aiRouter = remember(providerStore) { AiRouter(providerStore) { activeLocalEngine?.let { listOf(it) } ?: emptyList() } }
     val orchestrator = remember(aiRouter, memoryRepository) { AssistantOrchestrator(aiRouter, memoryRepository) }
     val device = remember(appContext) { DeviceProfile.detect(appContext) }
 
@@ -93,6 +101,7 @@ private fun JarvisScreen() {
         TextToSpeech(context) { status -> ttsReady = status == TextToSpeech.SUCCESS }
     }
     DisposableEffect(tts) { onDispose { tts.shutdown() } }
+    DisposableEffect(Unit) { onDispose { activeLocalEngine?.close() } }
     LaunchedEffect(ttsReady) {
         if (ttsReady) tts.setLanguage(Locale("fa", "IR"))
     }
@@ -153,6 +162,15 @@ private fun JarvisScreen() {
         Text("JARVIS", style = MaterialTheme.typography.headlineLarge)
         Text("نسخه 0.6.0 · حافظه Room + رمزنگاری Keystore + مسیریابی هوش مصنوعی")
         Text("دستگاه: ${device.manufacturer} ${device.model} · RAM: ${device.totalRamMb / 1024} GB · رده پیشنهادی: ${device.recommendedTier()}")
+        LocalModelsPanel(
+            context = appContext,
+            manager = localModelManager,
+            profile = device,
+            activeEngine = activeLocalEngine,
+            onEngineChanged = { activeLocalEngine = it },
+            onBusyChanged = { busy = it },
+            onMessage = { response = it }
+        )
         OutlinedTextField(
             value = command, onValueChange = { command = it },
             modifier = Modifier.fillMaxWidth(), label = { Text("فرمانت را بنویس") },
@@ -218,7 +236,7 @@ private fun JarvisScreen() {
         Text(response, style = MaterialTheme.typography.bodyLarge)
         Text(
             "فرمان‌های قطعی ابتدا بدون اینترنت اجرا می‌شوند. درخواست‌های ناشناخته به APIهای فعال می‌روند. " +
-                "موتور مدل محلی و همگام‌سازی ابری هنوز به runtime و backend واقعی نیاز دارند.",
+                "مدل محلی انتخاب‌شده در اولویت است و پس از آن APIهای ابری فعال بررسی می‌شوند.",
             style = MaterialTheme.typography.bodyMedium
         )
     }
@@ -231,4 +249,104 @@ private fun startSpeechInput(context: android.content.Context, launch: (Intent) 
         putExtra(RecognizerIntent.EXTRA_PROMPT, "فرمانت را بگو")
     }
     try { launch(intent) } catch (_: Exception) { /* Speech recognition activity unavailable. */ }
+}
+
+
+@Composable
+private fun LocalModelsPanel(
+    context: android.content.Context,
+    manager: LocalModelManager,
+    profile: DeviceProfile,
+    activeEngine: LiteRtLocalModelEngine?,
+    onEngineChanged: (LiteRtLocalModelEngine?) -> Unit,
+    onBusyChanged: (Boolean) -> Unit,
+    onMessage: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var refresh by remember { mutableIntStateOf(0) }
+    var selectedModel by remember { mutableStateOf("") }
+    var statusMessage by remember { mutableStateOf("مدل محلی بارگذاری نشده است.") }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1200)
+            refresh++
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("مدل‌های هوش مصنوعی محلی", style = MaterialTheme.typography.titleLarge)
+        Text("مدل‌ها فقط با انتخاب خودت دانلود می‌شوند. پس از دانلود، برای استفاده آفلاین آن‌ها را بارگذاری کن.")
+        Text("پیشنهاد دستگاه: ${profile.recommendedTier()} · RAM آزاد فعلی: ${profile.availableRamMb / 1024} GB")
+        Text(if (activeEngine?.isReady == true) "مدل فعال: ${activeEngine.id.removePrefix("local:")}" else "مدل فعال: هیچ‌کدام")
+        Text(statusMessage)
+
+        LocalModelCatalog.models.forEach { spec ->
+            val status = remember(refresh, spec.id) { manager.status(spec) }
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Text("${spec.name} · ${spec.tier}", style = MaterialTheme.typography.titleMedium)
+                Text("حجم تقریبی: ${spec.approximateDownloadMb} MB · RAM پیشنهادی: ${spec.recommendedMinRamMb / 1024} GB · مجوز: ${spec.license}")
+                Text(spec.description)
+                Text("زبان‌های اعلام‌شده: فارسی و انگلیسی")
+                when (status.state) {
+                    ModelDownloadState.NOT_DOWNLOADED -> Text("وضعیت: دانلود نشده")
+                    ModelDownloadState.QUEUED -> Text("وضعیت: در صف دانلود")
+                    ModelDownloadState.DOWNLOADING -> {
+                        val pct = status.progress?.let { "${(it * 100).toInt()}%" } ?: "در حال دانلود"
+                        Text("وضعیت: دانلود $pct · ${status.downloadedBytes / 1_000_000} / ${status.totalBytes / 1_000_000} MB")
+                    }
+                    ModelDownloadState.PAUSED -> Text("وضعیت: متوقف · ${status.message}")
+                    ModelDownloadState.COMPLETE -> Text("وضعیت: دانلود شده · ${manager.modelFile(spec).length() / 1_000_000} MB")
+                    ModelDownloadState.FAILED -> Text("وضعیت: ناموفق · ${status.message}")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!manager.isDownloaded(spec)) {
+                        Button(enabled = status.state != ModelDownloadState.QUEUED && status.state != ModelDownloadState.DOWNLOADING,
+                            onClick = {
+                                runCatching { manager.download(spec) }
+                                    .onSuccess { statusMessage = "دانلود ${spec.name} به سیستم دانلود اندروید سپرده شد."; refresh++ }
+                                    .onFailure { statusMessage = "شروع دانلود ناموفق بود: ${it.message}" }
+                            }) { Text(if (status.state == ModelDownloadState.FAILED) "تلاش دوباره" else "دانلود") }
+                    } else {
+                        Button(enabled = activeEngine?.id != "local:${spec.id}", onClick = {
+                            scope.launch {
+                                onBusyChanged(true)
+                                statusMessage = "در حال بارگذاری ${spec.name}؛ ممکن است چند ثانیه طول بکشد..."
+                                activeEngine?.close()
+                                onEngineChanged(null)
+                                val candidate = LiteRtLocalModelEngine(
+                                    context, spec, manager.modelFile(spec)
+                                )
+                                val result = candidate.load()
+                                result.fold(
+                                    onSuccess = {
+                                        onEngineChanged(candidate)
+                                        selectedModel = spec.id
+                                        statusMessage = "${spec.name} با موفقیت بارگذاری شد؛ اکنون می‌توانی آفلاین از آن استفاده کنی."
+                                        onMessage("مدل محلی ${spec.name} آماده استفاده است.")
+                                    },
+                                    onFailure = {
+                                        candidate.close()
+                                        statusMessage = "بارگذاری مدل انجام نشد: ${it.message ?: "خطای runtime"}"
+                                    }
+                                )
+                                onBusyChanged(false)
+                            }
+                        }) { Text(if (activeEngine?.id == "local:${spec.id}") "در حال استفاده" else "بارگذاری") }
+                        Button(onClick = {
+                            if (activeEngine?.id == "local:${spec.id}") {
+                                activeEngine.close()
+                                onEngineChanged(null)
+                                statusMessage = "مدل از حافظه خارج شد."
+                            }
+                            val deleted = manager.delete(spec)
+                            statusMessage = if (deleted) "فایل ${spec.name} حذف شد." else "حذف فایل انجام نشد."
+                            refresh++
+                        }) { Text("حذف") }
+                    }
+                }
+            }
+        }
+        Text("نکته: حجم دانلود با مصرف RAM زمان اجرا یکی نیست. انتخاب مدل بزرگ‌تر از توان دستگاه می‌تواند باعث بسته‌شدن برنامه شود؛ به همین دلیل مدل‌ها خودکار بارگذاری نمی‌شوند.")
+    }
 }

@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
 data class StoredMemory(@PrimaryKey val id:String,val kind:String,val text:String,val createdAt:Long,val updatedAt:Long,val syncState:Int=0,val deletedAt:Long?=null)
 @Dao interface MemoryDao {
  @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun upsert(item:StoredMemory)
+ @Insert(onConflict=OnConflictStrategy.REPLACE) suspend fun upsertAll(items:List<StoredMemory>)
  @Query("SELECT * FROM memories WHERE deletedAt IS NULL ORDER BY updatedAt DESC LIMIT :limit") fun observeRecent(limit:Int=100):Flow<List<StoredMemory>>
  @Query("SELECT * FROM memories WHERE deletedAt IS NULL AND (:kind IS NULL OR kind=:kind) ORDER BY updatedAt DESC LIMIT :limit") suspend fun find(kind:String?,limit:Int):List<StoredMemory>
  @Query("SELECT * FROM memories WHERE syncState!=0 ORDER BY updatedAt ASC LIMIT :limit") suspend fun pending(limit:Int=100):List<StoredMemory>

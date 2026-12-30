@@ -9,5 +9,6 @@ class MemoryRepository(context:Context){
  suspend fun search(kind:MemoryKind?=null,limit:Int=100)=dao.find(kind?.name,limit.coerceIn(1,500))
  suspend fun pendingUploads(limit:Int=100)=dao.pending(limit.coerceIn(1,100))
  suspend fun markSynced(ids:List<String>){if(ids.isNotEmpty())dao.markSynced(ids)}
+ suspend fun mergeRemote(items:List<StoredMemory>){dao.upsertAll(items)}
  suspend fun count()=dao.count()
 }

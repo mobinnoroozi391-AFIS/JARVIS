@@ -3,10 +3,17 @@ package com.jarvis.assistant
 import android.content.Context
 import android.content.Intent
 
+data class CommandResult(
+    val success: Boolean,
+    val message: String
+)
+
 class LocalCommandRouter(private val context: Context) {
-    fun execute(rawCommand: String): String {
-        val command = rawCommand.trim().lowercase()
-        if (command.isBlank()) return "لطفاً یک فرمان وارد کن."
+    fun execute(rawCommand: String): CommandResult {
+        val command = normalize(rawCommand)
+        if (command.isBlank()) {
+            return CommandResult(false, "لطفاً فرمانت را بگو یا بنویس.")
+        }
 
         val targets = listOf(
             AppTarget(listOf("تلگرام", "telegram"), "org.telegram.messenger", "تلگرام"),
@@ -15,24 +22,37 @@ class LocalCommandRouter(private val context: Context) {
             AppTarget(listOf("یوتیوب", "youtube"), "com.google.android.youtube", "یوتیوب")
         )
 
-        val target = targets.firstOrNull { item -> item.keywords.any(command::contains) }
-            ?: return "فعلاً این فرمان در نسخه اولیه پشتیبانی نمی‌شود."
+        val target = targets.firstOrNull { item ->
+            item.keywords.any { keyword -> command.contains(normalize(keyword)) }
+        } ?: return CommandResult(
+            false,
+            "منظورت را کامل متوجه نشدم یا این کار هنوز به من آموزش داده نشده است."
+        )
 
-        val launchIntent: Intent? = context.packageManager
+        val launchIntent: Intent = context.packageManager
             .getLaunchIntentForPackage(target.packageName)
-
-        if (launchIntent == null) {
-            return "${target.label} روی این دستگاه نصب نیست یا امکان اجرای آن وجود ندارد."
-        }
+            ?: return CommandResult(
+                false,
+                "${target.label} نصب نیست یا امکان اجرای آن وجود ندارد."
+            )
 
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             context.startActivity(launchIntent)
-            "در حال باز کردن ${target.label}."
+            CommandResult(true, "${target.label} را باز کردم.")
         } catch (_: Exception) {
-            "باز کردن ${target.label} ناموفق بود."
+            CommandResult(false, "نتوانستم ${target.label} را باز کنم.")
         }
     }
+
+    private fun normalize(value: String): String = value
+        .trim()
+        .lowercase()
+        .replace('ي', 'ی')
+        .replace('ك', 'ک')
+        .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
+        .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+        .replace(Regex("\\s+"), " ")
 
     private data class AppTarget(
         val keywords: List<String>,

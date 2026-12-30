@@ -1,4 +1,5 @@
 package com.jarvis.assistant.memory
+
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -6,32 +7,91 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-data class PairingResult(val deviceId:String,val token:String,val expiresAt:Long)
-class CloudMemoryClient(context:Context){
- private val prefs=context.getSharedPreferences("jarvis_cloud_memory",Context.MODE_PRIVATE)
- fun configure(workerBaseUrl:String,pairingCode:String){prefs.edit().putString("base_url",workerBaseUrl.trim().trimEnd('/')).putString("pairing_code",pairingCode.trim()).apply()}
- fun isPaired()=!prefs.getString("token",null).isNullOrBlank()
- suspend fun pair(deviceLabel:String):Result<PairingResult> = withContext(Dispatchers.IO){runCatching{
-  val base=requireNotNull(prefs.getString("base_url",null)){"Worker URL not configured"};val code=requireNotNull(prefs.getString("pairing_code",null)){"Pairing code not configured"}
-  val deviceId=prefs.getString("device_id",null)?:java.util.UUID.randomUUID().toString()
-  val o=request("$base/v1/pair","POST",JSONObject().put("pairingCode",code).put("deviceId",deviceId).put("label",deviceLabel).toString(),null)
-  val r=PairingResult(o.getString("deviceId"),o.getString("token"),o.getLong("expiresAt"))
-  prefs.edit().putString("device_id",r.deviceId).putString("token",r.token).remove("pairing_code").apply();r
- }}
- suspend fun upload(items:List<StoredMemory>):Result<Int> = withContext(Dispatchers.IO){runCatching{
-  require(items.size<=100){"Maximum batch is 100"};val base=requireNotNull(prefs.getString("base_url",null));val token=requireNotNull(prefs.getString("token",null))
-  val arr=JSONArray();items.forEach{arr.put(JSONObject().put("id",it.id).put("kind",it.kind).put("text",it.text).put("createdAt",it.createdAt).put("updatedAt",it.updatedAt))}
-  request("$base/v1/memories","POST",JSONObject().put("items",arr).toString(),token).optInt("accepted")
- }}
- suspend fun download(since:Long,limit:Int=100):Result<List<StoredMemory>> = withContext(Dispatchers.IO){runCatching{
-  val base=requireNotNull(prefs.getString("base_url",null));val token=requireNotNull(prefs.getString("token",null))
-  val o=request("$base/v1/memories?since=$since&limit=$limit","GET",null,token);val a=o.optJSONArray("items")?:JSONArray()
-  (0 until a.length()).map{val x=a.getJSONObject(it);StoredMemory(x.getString("id"),x.getString("kind"),x.getString("text"),x.getLong("createdAt"),x.getLong("updatedAt"),0,if(x.isNull("deletedAt"))null else x.getLong("deletedAt"))}
- }}
- private fun request(url:String,method:String,body:String?,token:String?):JSONObject{require(url.startsWith("https://")){"HTTPS required"};val c=URL(url).openConnection() as HttpURLConnection
-  try{c.requestMethod=method;c.connectTimeout=8000;c.readTimeout=12000;c.setRequestProperty("Accept","application/json");if(token!=null)c.setRequestProperty("Authorization","Bearer $token")
-   if(body!=null){c.doOutput=true;c.setRequestProperty("Content-Type","application/json; charset=utf-8");c.outputStream.use{it.write(body.toByteArray(Charsets.UTF_8))}}
-   val code=c.responseCode;val stream=if(code in 200..299)c.inputStream else c.errorStream;val responseText=stream?.bufferedReader()?.use{it.readText()}.orEmpty();check(code in 200..299){"Cloud HTTP "+code+": "+responseText.substring(0,kotlin.math.min(200,responseText.length))};return JSONObject(responseText)
-  }finally{c.disconnect()}
- }
+
+data class PairingResult(val deviceId: String, val token: String, val expiresAt: Long)
+data class MemoryPage(val items: List<StoredMemory>, val nextCursor: String)
+
+class CloudMemoryClient(context: Context) {
+    private val prefs = context.getSharedPreferences("jarvis_cloud_memory", Context.MODE_PRIVATE)
+
+    fun configure(workerBaseUrl: String, pairingCode: String) {
+        val base = workerBaseUrl.trim().trimEnd('/')
+        require(base.startsWith("https://")) { "HTTPS required" }
+        prefs.edit().putString("base_url", base).putString("pairing_code", pairingCode.trim()).apply()
+    }
+
+    fun isPaired(): Boolean = !prefs.getString("token", null).isNullOrBlank()
+    fun workerUrl(): String = prefs.getString("base_url", "") ?: ""
+    fun clearPairing() { prefs.edit().remove("token").remove("device_id").remove("pairing_code").apply() }
+
+    suspend fun pair(deviceLabel: String): Result<PairingResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = requireNotNull(prefs.getString("base_url", null)) { "Worker URL not configured" }
+            val code = requireNotNull(prefs.getString("pairing_code", null)) { "Pairing code not configured" }
+            val deviceId = prefs.getString("device_id", null) ?: java.util.UUID.randomUUID().toString()
+            val response = request("$base/v1/pair", "POST",
+                JSONObject().put("pairingCode", code).put("deviceId", deviceId).put("label", deviceLabel).toString(), null)
+            val result = PairingResult(response.getString("deviceId"), response.getString("token"), response.getLong("expiresAt"))
+            prefs.edit().putString("device_id", result.deviceId).putString("token", result.token).remove("pairing_code").apply()
+            result
+        }
+    }
+
+    suspend fun upload(items: List<StoredMemory>): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(items.size <= 100) { "Maximum batch is 100" }
+            val base = requireNotNull(prefs.getString("base_url", null))
+            val token = requireNotNull(prefs.getString("token", null))
+            val array = JSONArray()
+            items.forEach { item ->
+                val value = JSONObject()
+                    .put("id", item.id).put("kind", item.kind).put("text", item.text)
+                    .put("createdAt", item.createdAt).put("updatedAt", item.updatedAt)
+                if (item.deletedAt != null) value.put("deletedAt", item.deletedAt)
+                array.put(value)
+            }
+            request("$base/v1/memories", "POST", JSONObject().put("items", array).toString(), token).optInt("accepted")
+        }
+    }
+
+    suspend fun download(cursor: String, limit: Int = 100): Result<MemoryPage> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = requireNotNull(prefs.getString("base_url", null))
+            val token = requireNotNull(prefs.getString("token", null))
+            val encoded = java.net.URLEncoder.encode(cursor, Charsets.UTF_8.name())
+            val response = request("$base/v1/memories?cursor=$encoded&limit=$limit", "GET", null, token)
+            val array = response.optJSONArray("items") ?: JSONArray()
+            val items = (0 until array.length()).map { index ->
+                val item = array.getJSONObject(index)
+                StoredMemory(
+                    id = item.getString("id"), kind = item.getString("kind"), text = item.getString("text"),
+                    createdAt = item.getLong("createdAt"), updatedAt = item.getLong("updatedAt"),
+                    syncState = 0, deletedAt = if (item.isNull("deletedAt")) null else item.getLong("deletedAt")
+                )
+            }
+            MemoryPage(items, response.optString("nextCursor", cursor))
+        }
+    }
+
+    private fun request(url: String, method: String, body: String?, token: String?): JSONObject {
+        require(url.startsWith("https://")) { "HTTPS required" }
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = method
+            connection.connectTimeout = 8000
+            connection.readTimeout = 12000
+            connection.setRequestProperty("Accept", "application/json")
+            if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            check(status in 200..299) { "Cloud HTTP $status: " + text.take(200) }
+            return JSONObject(text)
+        } finally { connection.disconnect() }
+    }
 }

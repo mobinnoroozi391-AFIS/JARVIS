@@ -101,7 +101,7 @@ private fun JarvisScreen() {
         TextToSpeech(context) { status -> ttsReady = status == TextToSpeech.SUCCESS }
     }
     DisposableEffect(tts) { onDispose { tts.shutdown() } }
-    DisposableEffect(Unit) { onDispose { activeLocalEngine?.close() } }
+    DisposableEffect(activeLocalEngine) { onDispose { activeLocalEngine?.close() } }
     LaunchedEffect(ttsReady) {
         if (ttsReady) tts.setLanguage(Locale("fa", "IR"))
     }
@@ -264,7 +264,6 @@ private fun LocalModelsPanel(
 ) {
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
-    var selectedModel by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf("مدل محلی بارگذاری نشده است.") }
 
     LaunchedEffect(Unit) {
@@ -311,26 +310,28 @@ private fun LocalModelsPanel(
                         Button(enabled = activeEngine?.id != "local:${spec.id}", onClick = {
                             scope.launch {
                                 onBusyChanged(true)
-                                statusMessage = "در حال بارگذاری ${spec.name}؛ ممکن است چند ثانیه طول بکشد..."
-                                activeEngine?.close()
-                                onEngineChanged(null)
-                                val candidate = LiteRtLocalModelEngine(
-                                    context, spec, manager.modelFile(spec)
-                                )
-                                val result = candidate.load()
-                                result.fold(
-                                    onSuccess = {
-                                        onEngineChanged(candidate)
-                                        selectedModel = spec.id
-                                        statusMessage = "${spec.name} با موفقیت بارگذاری شد؛ اکنون می‌توانی آفلاین از آن استفاده کنی."
-                                        onMessage("مدل محلی ${spec.name} آماده استفاده است.")
-                                    },
-                                    onFailure = {
-                                        candidate.close()
-                                        statusMessage = "بارگذاری مدل انجام نشد: ${it.message ?: "خطای runtime"}"
-                                    }
-                                )
-                                onBusyChanged(false)
+                                try {
+                                    statusMessage = "در حال بارگذاری ${spec.name}؛ ممکن است چند ثانیه طول بکشد..."
+                                    activeEngine?.close()
+                                    onEngineChanged(null)
+                                    val candidate = LiteRtLocalModelEngine(context, spec, manager.modelFile(spec))
+                                    val result = candidate.load()
+                                    result.fold(
+                                        onSuccess = {
+                                            onEngineChanged(candidate)
+                                            statusMessage = "${spec.name} با موفقیت بارگذاری شد؛ اکنون می‌توانی آفلاین از آن استفاده کنی."
+                                            onMessage("مدل محلی ${spec.name} آماده استفاده است.")
+                                        },
+                                        onFailure = {
+                                            candidate.close()
+                                            statusMessage = "بارگذاری مدل انجام نشد: ${it.message ?: "خطای runtime"}"
+                                        }
+                                    )
+                                } catch (e: Exception) {
+                                    statusMessage = "خطای بارگذاری مدل: ${e.message ?: "نامشخص"}"
+                                } finally {
+                                    onBusyChanged(false)
+                                }
                             }
                         }) { Text(if (activeEngine?.id == "local:${spec.id}") "در حال استفاده" else "بارگذاری") }
                         Button(onClick = {

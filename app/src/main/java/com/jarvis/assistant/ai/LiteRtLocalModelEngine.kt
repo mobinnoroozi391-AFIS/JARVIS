@@ -27,15 +27,12 @@ class LiteRtLocalModelEngine(
         runCatching {
             require(modelFile.isFile && modelFile.length() > 0L) { "فایل مدل دانلود نشده یا خالی است." }
             closeInternal()
-            val gpu = Engine(EngineConfig(modelPath = modelFile.absolutePath, backend = Backend.GPU(), cacheDir = context.cacheDir.absolutePath))
-            try {
-                gpu.initialize()
-                engine = gpu
+            engine = try {
+                Engine(EngineConfig(modelPath = modelFile.absolutePath, backend = Backend.GPU(), cacheDir = context.cacheDir.absolutePath))
+                    .also { it.initialize() }
             } catch (_: Throwable) {
-                gpu.close()
-                val cpu = Engine(EngineConfig(modelPath = modelFile.absolutePath, backend = Backend.CPU(), cacheDir = context.cacheDir.absolutePath))
-                cpu.initialize()
-                engine = cpu
+                Engine(EngineConfig(modelPath = modelFile.absolutePath, backend = Backend.CPU(), cacheDir = context.cacheDir.absolutePath))
+                    .also { it.initialize() }
             }
             conversation = engine!!.createConversation()
             ready = true

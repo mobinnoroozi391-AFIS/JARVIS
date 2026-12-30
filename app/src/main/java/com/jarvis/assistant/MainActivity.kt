@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,7 +53,44 @@ private fun JarvisScreen() {
     val context = LocalContext.current
     val router = remember(context) { LocalCommandRouter(context.applicationContext) }
     var command by remember { mutableStateOf("") }
-    var response by remember { mutableStateOf("سلام. من JARVIS هستم. یک فرمان متنی وارد کن یا از ورودی صوتی استفاده کن.") }
+    var response by remember {
+        mutableStateOf("سلام. من JARVIS هستم. فرمانت را بنویس یا دکمه فرمان صوتی را بزن.")
+    }
+    var ttsReady by remember { mutableStateOf(false) }
+
+    val tts = remember(context) {
+        TextToSpeech(context) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+        }
+    }
+
+    DisposableEffect(tts) {
+        onDispose { tts.shutdown() }
+    }
+
+    LaunchedEffect(ttsReady) {
+        if (ttsReady) {
+            val result = tts.setLanguage(Locale("fa", "IR"))
+            if (result == TextToSpeech.LANG_MISSING_DATA ||
+                result == TextToSpeech.LANG_NOT_SUPPORTED
+            ) {
+                response = "صدای فارسی روی این دستگاه در دسترس نیست؛ خروجی متنی فعال است."
+            }
+        }
+    }
+
+    fun executeCommand(text: String) {
+        val result = router.execute(text)
+        response = result.message
+        if (result.success && ttsReady) {
+            tts.speak(
+                "انجام شد. ${result.message}",
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "jarvis-task-complete"
+            )
+        }
+    }
 
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -61,8 +100,8 @@ private fun JarvisScreen() {
             ?.firstOrNull()
         if (!spoken.isNullOrBlank()) {
             command = spoken
-            response = router.execute(spoken)
-        } else if (result.resultCode != 0) {
+            executeCommand(spoken)
+        } else {
             response = "گفتار دریافت نشد. دوباره تلاش کن."
         }
     }
@@ -70,8 +109,11 @@ private fun JarvisScreen() {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startSpeechInput(context) { intent -> speechLauncher.launch(intent) }
-        else response = "برای ورودی صوتی باید مجوز میکروفون را فعال کنی."
+        if (granted) {
+            startSpeechInput(context) { intent -> speechLauncher.launch(intent) }
+        } else {
+            response = "برای ورودی صوتی باید مجوز میکروفون را فعال کنی."
+        }
     }
 
     Column(
@@ -82,25 +124,28 @@ private fun JarvisScreen() {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("JARVIS", style = MaterialTheme.typography.headlineLarge)
-        Text("دستیار شخصی اندروید · نسخه آزمایشی 0.1.0")
+        Text("دستیار شخصی اندروید · نسخه 0.2.0")
         OutlinedTextField(
             value = command,
             onValueChange = { command = it },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("فرمانت را بنویس") },
-            placeholder = { Text("مثلاً تلگرام را باز کن") },
+            placeholder = { Text("مثلاً لطفاً تلگرام رو برام باز کن") },
             singleLine = true
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = { response = router.execute(command) }) {
+            Button(onClick = { executeCommand(command) }) {
                 Text("اجرا")
             }
             Button(onClick = {
                 val granted = ContextCompat.checkSelfPermission(
                     context, Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
-                if (granted) startSpeechInput(context) { intent -> speechLauncher.launch(intent) }
-                else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                if (granted) {
+                    startSpeechInput(context) { intent -> speechLauncher.launch(intent) }
+                } else {
+                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
             }) {
                 Text("فرمان صوتی")
             }
@@ -108,8 +153,9 @@ private fun JarvisScreen() {
         Spacer(Modifier.height(4.dp))
         Text(response, style = MaterialTheme.typography.bodyLarge)
         Text(
-            "وضعیت قابلیت‌ها: اجرای چند فرمان محلی و ورودی صوتی اولیه در حال پیاده‌سازی است. " +
-                "عبارت بیدارباش Hey JARVIS در پس‌زمینه و هنگام خاموش بودن صفحه هنوز پیاده‌سازی نشده است.",
+            "JARVIS پس از اجرای موفق فرمان، با صدای فارسی اعلام می‌کند «انجام شد». " +
+                "در این نسخه فقط چند فرمان مشخص برای باز کردن برنامه‌ها پشتیبانی می‌شود. " +
+                "درک آزاد و عمومی زبان، Hey JARVIS در پس‌زمینه و کنترل کامل دستگاه هنوز آماده نیست.",
             style = MaterialTheme.typography.bodyMedium
         )
     }

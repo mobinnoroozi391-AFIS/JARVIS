@@ -2,61 +2,74 @@ package com.jarvis.assistant
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 
-data class CommandResult(
-    val success: Boolean,
-    val message: String
-)
+data class CommandResult(val success: Boolean, val message: String)
 
 class LocalCommandRouter(private val context: Context) {
     fun execute(rawCommand: String): CommandResult {
         val command = normalize(rawCommand)
-        if (command.isBlank()) {
-            return CommandResult(false, "لطفاً فرمانت را بگو یا بنویس.")
+        if (command.isBlank()) return CommandResult(false, "لطفاً فرمانت را بگو یا بنویس.")
+
+        if (containsAny(command, "تنظیمات", "settings")) {
+            return launchIntent(Intent(Settings.ACTION_SETTINGS), "تنظیمات دستگاه")
+        }
+        if (containsAny(command, "شماره گیر", "تماس", "dialer", "phone")) {
+            return launchIntent(Intent(Intent.ACTION_DIAL), "شماره‌گیر")
+        }
+        if (containsAny(command, "دوربین", "camera")) {
+            return launchIntent(Intent("android.media.action.IMAGE_CAPTURE"), "دوربین")
+        }
+        if (containsAny(command, "فایل منیجر", "مدیریت فایل", "فایل ها", "files", "file manager")) {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "*/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            return launchIntent(intent, "انتخاب‌گر فایل اندروید")
+        }
+        if (containsAny(command, "مخاطبین", "contacts")) {
+            return launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse("content://contacts/people/")), "مخاطبین")
         }
 
         val targets = listOf(
             AppTarget(listOf("تلگرام", "telegram"), "org.telegram.messenger", "تلگرام"),
             AppTarget(listOf("واتساپ", "whatsapp"), "com.whatsapp", "واتساپ"),
             AppTarget(listOf("کروم", "chrome", "مرورگر"), "com.android.chrome", "مرورگر کروم"),
-            AppTarget(listOf("یوتیوب", "youtube"), "com.google.android.youtube", "یوتیوب")
+            AppTarget(listOf("یوتیوب", "youtube"), "com.google.android.youtube", "یوتیوب"),
+            AppTarget(listOf("جیمیل", "gmail"), "com.google.android.gm", "جیمیل"),
+            AppTarget(listOf("گوگل مپس", "نقشه", "maps"), "com.google.android.apps.maps", "نقشه"),
+            AppTarget(listOf("گالری", "photos", "تصاویر"), "com.google.android.apps.photos", "تصاویر"),
+            AppTarget(listOf("فروشگاه", "play store", "گوگل پلی"), "com.android.vending", "گوگل پلی")
         )
+        val target = targets.firstOrNull { item -> item.keywords.any { command.contains(normalize(it)) } }
+            ?: return CommandResult(false, "این فرمان هنوز به ابزار اجرایی متصل نیست؛ هیچ اقدامی انجام نشد.")
 
-        val target = targets.firstOrNull { item ->
-            item.keywords.any { keyword -> command.contains(normalize(keyword)) }
-        } ?: return CommandResult(
-            false,
-            "منظورت را کامل متوجه نشدم یا این کار هنوز به من آموزش داده نشده است."
-        )
-
-        val launchIntent: Intent = context.packageManager
-            .getLaunchIntentForPackage(target.packageName)
-            ?: return CommandResult(
-                false,
-                "${target.label} نصب نیست یا امکان اجرای آن وجود ندارد."
-            )
-
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            context.startActivity(launchIntent)
-            CommandResult(true, "${target.label} را باز کردم.")
-        } catch (_: Exception) {
-            CommandResult(false, "نتوانستم ${target.label} را باز کنم.")
-        }
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(target.packageName)
+            ?: return CommandResult(false, "${target.label} نصب نیست یا امکان اجرای آن وجود ندارد.")
+        return launchIntent(launchIntent, target.label)
     }
 
-    private fun normalize(value: String): String = value
-        .trim()
-        .lowercase()
-        .replace('ي', 'ی')
-        .replace('ك', 'ک')
+    private fun launchIntent(intent: Intent, label: String): CommandResult = try {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (intent.resolveActivity(context.packageManager) == null) {
+            CommandResult(false, "برای بازکردن $label برنامه سازگار پیدا نشد.")
+        } else {
+            context.startActivity(intent)
+            CommandResult(true, "$label را باز کردم.")
+        }
+    } catch (e: Exception) {
+        CommandResult(false, "بازکردن $label ناموفق بود: ${e.message ?: "خطای اندروید"}")
+    }
+
+    private fun containsAny(command: String, vararg words: String) =
+        words.any { command.contains(normalize(it)) }
+
+    private fun normalize(value: String): String = value.trim().lowercase()
+        .replace('ي', 'ی').replace('ك', 'ک')
         .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
         .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
         .replace(Regex("\\s+"), " ")
 
-    private data class AppTarget(
-        val keywords: List<String>,
-        val packageName: String,
-        val label: String
-    )
+    private data class AppTarget(val keywords: List<String>, val packageName: String, val label: String)
 }

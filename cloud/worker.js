@@ -65,7 +65,8 @@ export default {
      const kind = ["SHORT_TERM", "LONG_TERM", "OPERATIONAL"].includes(item.kind) ? item.kind : "LONG_TERM";
      const created = Number.isSafeInteger(item.createdAt) && item.createdAt > 0 ? item.createdAt : now;
      const updated = Number.isSafeInteger(item.updatedAt) && item.updatedAt > 0 ? item.updatedAt : now;
-     await env.DB.prepare("INSERT INTO memories(memory_id,account_id,kind,text,created_at,updated_at,version,deleted_at,source_device_id) VALUES(?,?,?,?,?,?,1,NULL,?) ON CONFLICT(memory_id) DO UPDATE SET kind=excluded.kind,text=excluded.text,updated_at=excluded.updated_at,version=memories.version+1,deleted_at=NULL,source_device_id=excluded.source_device_id WHERE memories.account_id=excluded.account_id AND excluded.updated_at>memories.updated_at").bind(item.id, claims.aid, kind, item.text.trim(), created, updated, claims.sub).run();
+     const deletedAt = Number.isSafeInteger(item.deletedAt) && item.deletedAt > 0 ? item.deletedAt : null;
+     await env.DB.prepare("INSERT INTO memories(memory_id,account_id,kind,text,created_at,updated_at,version,deleted_at,source_device_id) VALUES(?,?,?,?,?,?,1,?,?) ON CONFLICT(memory_id) DO UPDATE SET kind=excluded.kind,text=excluded.text,updated_at=excluded.updated_at,version=memories.version+1,deleted_at=excluded.deleted_at,source_device_id=excluded.source_device_id WHERE memories.account_id=excluded.account_id AND excluded.updated_at>memories.updated_at").bind(item.id, claims.aid, kind, item.text.trim(), created, updated, deletedAt, claims.sub).run();
      accepted.push(item.id);
     }
     return json({ accepted: accepted.length, ids: accepted });

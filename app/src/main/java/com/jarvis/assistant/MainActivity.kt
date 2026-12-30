@@ -84,7 +84,10 @@ private fun JarvisScreen() {
     var ttsReady by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(memory, memoryRepository) {\n        memoryRepository.importLegacy(memory.read())\n        memoryReady = true\n    }
+    LaunchedEffect(memory, memoryRepository) {
+        memoryRepository.importLegacy(memory.read())
+        memoryReady = true
+    }
 
     val tts = remember(context) {
         TextToSpeech(context) { status -> ttsReady = status == TextToSpeech.SUCCESS }
@@ -114,9 +117,12 @@ private fun JarvisScreen() {
             val outcome = orchestrator.answerUnknownCommand(text)
             response = when (outcome) {
                 is com.jarvis.assistant.ai.AssistantOutcome.Answer ->
-                    "${outcome.text}\n\nمنبع پاسخ: ${outcome.source}"
+                    "${outcome.text}
+
+منبع پاسخ: ${outcome.source}"
                 is com.jarvis.assistant.ai.AssistantOutcome.Failed ->
-                    "در حال حاضر مغز هوش مصنوعی در دسترس نیست: ${outcome.reason}\n" +
+                    "در حال حاضر مغز هوش مصنوعی در دسترس نیست: ${outcome.reason}
+" +
                         "برای استفاده از API، مشخصات ارائه‌دهنده را از تنظیمات اضافه کن."
             }
             if (outcome is com.jarvis.assistant.ai.AssistantOutcome.Answer) speakIfReady(outcome.text)

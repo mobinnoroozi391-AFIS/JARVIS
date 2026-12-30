@@ -117,10 +117,10 @@ private fun JarvisScreen() {
             val outcome = orchestrator.answerUnknownCommand(text)
             response = when (outcome) {
                 is com.jarvis.assistant.ai.AssistantOutcome.Answer ->
-                    "${outcome.text}
-
-منبع پاسخ: ${outcome.source}"
+                    "${outcome.text}\n\nمنبع پاسخ: ${outcome.source}"
                 is com.jarvis.assistant.ai.AssistantOutcome.Failed ->
+                    "در حال حاضر مغز هوش مصنوعی در دسترس نیست: ${outcome.reason}\n" +
+                        "برای استفاده از API، مشخصات ارائه‌دهنده را از تنظیمات اضافه کن."
                     "در حال حاضر مغز هوش مصنوعی در دسترس نیست: ${outcome.reason}
 " +
                         "برای استفاده از API، مشخصات ارائه‌دهنده را از تنظیمات اضافه کن."

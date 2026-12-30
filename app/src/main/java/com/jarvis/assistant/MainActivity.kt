@@ -135,7 +135,7 @@ private fun JarvisScreen() {
         OutlinedTextField(
             value = command, onValueChange = { command = it },
             modifier = Modifier.fillMaxWidth(), label = { Text("فرمانت را بنویس") },
-            placeholder = { Text("مثلاً یک کار چندمرحله‌ای برایم انجام بده"), singleLine = true }
+            placeholder = { Text("مثلاً یک کار چندمرحله‌ای برایم انجام بده") }, singleLine = true
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(enabled = !busy, onClick = { executeCommand(command) }) { Text(if (busy) "در حال اجرا..." else "اجرا") }

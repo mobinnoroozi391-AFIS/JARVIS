@@ -21,7 +21,7 @@ object LocalModelCatalog {
             "گزینه متعادل برای مکالمه و پاسخ‌های عمومی؛ مصرف RAM و فضای ذخیره‌سازی بیشتر.", "متوسط"),
         LocalModelSpec("gemma4-e2b", "Gemma 4 E2B", "Gemma 4",
             "litert-community/gemma-4-E2B-it-litert-lm", "gemma-4-E2B-it.litertlm",
-            2_583, 6_000, listOf("fa", "en"), "Gemma Terms",
+            2_583, 6_000, listOf("fa", "en"), "Apache-2.0",
             "مدل چندمنظوره قوی‌تر؛ نسخه متنی سبک‌تر از خانواده Gemma 4 و مناسب گوشی‌های قدرتمند.", "قوی"),
         LocalModelSpec("gemma4-e4b", "Gemma 4 E4B", "Gemma 4",
             "litert-community/gemma-4-E4B-it-litert-lm", "gemma-4-E4B-it.litertlm",

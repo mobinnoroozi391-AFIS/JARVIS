@@ -2,16 +2,16 @@
 
 Android personal assistant foundation built with Kotlin and Jetpack Compose.
 
-## Version 0.3.0 — modular AI foundation
+## Version 0.4.0 — indexed memory and cloud sync foundation
 
 - Fast-first execution: known local Android app launches are attempted before any AI network request.
-- Provider-neutral AI contracts so cloud providers and local inference engines can be swapped without coupling memory to a model.
-- Ordered OpenAI-compatible API failover with bounded connection/read timeouts and HTTPS-only endpoints.
-- On-device provider configuration; API keys are stored locally and are not part of shared memory.
-- Device diagnostics (Android version, available/total RAM, low-RAM classification) and conservative model-tier recommendations.
-- Offline-first local memory store with short-term, long-term, and operational memory categories.
-- Async orchestration so AI network requests do not block the UI.
-- Android Internet permission and Persian speech/text interface.
+- Provider-neutral AI contracts and ordered OpenAI-compatible API failover.
+- Device diagnostics and conservative model-tier recommendations.
+- Indexed Room/SQLite memory database with short-term, long-term, and operational categories.
+- Offline-first memory repository and bounded upload queue.
+- HTTPS-only cloud memory transport with device pairing, bearer-token storage, and bounded request timeouts.
+- Bidirectional sync coordinator with paged download cursor and local merge.
+- Cloudflare D1 schema and Worker API source under `cloud/`.
 
 ## Architecture status
 
@@ -19,30 +19,34 @@ Android personal assistant foundation built with Kotlin and Jetpack Compose.
 |---|---|
 | Fast local app-launch path | Implemented (limited supported apps) |
 | API provider chain | Implemented for OpenAI-compatible chat-completions endpoints |
-| Provider configuration UI | Basic single-provider form; multiple providers can be stored through the provider store |
+| Provider configuration UI | Basic single-provider form |
 | Device capability detection | Implemented |
-| Memory model and local persistence | Implemented as a local prototype |
+| Indexed local memory database | Implemented in source; Room/KAPT build not yet verified |
+| Cloud D1 database | Created in Cloudflare account; schema applied |
+| Cloud memory Worker | Source committed; deployment not yet confirmed |
+| Device pairing and cloud sync | Android client/coordinator implemented; end-to-end test pending |
 | Downloadable on-device model runtime | Not yet integrated |
 | Model download, integrity verification and lifecycle | Not yet implemented |
-| Shared cloud memory backend and conflict resolution | Not yet implemented |
-| Device pairing and remote command transport | Not yet implemented |
+| Remote device command transport | Not yet implemented |
 | General-purpose Android action tools | Not yet implemented |
 | Always-on wake word | Not implemented |
 
-## Performance principles
+## Memory design
+
+- Local SQLite is the primary offline store; cloud is a synchronization replica.
+- Records have stable IDs, category, timestamps, version, deletion marker, and sync state.
+- Uploads are bounded to 100 records per batch; API provider keys are excluded from memory payloads.
+- Cloud requests require HTTPS and device bearer authentication.
+- The Worker source expects D1 binding `DB` and secrets `PAIRING_CODE` and `AUTH_SECRET`. Do not put either secret in source control or the APK.
+
+## Performance and security principles
 
 1. Execute deterministic local actions before invoking an LLM.
 2. Never make network calls on the Android main thread.
 3. Use bounded provider timeouts and ordered failover.
-4. Do not load a local model unless its runtime, weights, and available-memory requirements have been checked.
-5. Keep AI providers replaceable; memory and device tools must not depend on a particular model.
-
-## Security notes
-
-- Provider endpoints must use HTTPS.
-- API keys are stored only in the app's local preferences in this prototype. This is not a hardened secret vault; do not use a shared or compromised device.
-- API keys must never be copied into cloud memory synchronization.
-- Remote device control must require explicit device pairing, authenticated encrypted transport, scoped permissions, and execution receipts before it is enabled.
+4. Keep AI providers replaceable; memory and device tools must not depend on a particular model.
+5. Pair devices before cloud access; keep API keys local and never sync them.
+6. Do not enable remote device control without scoped authorization and execution receipts.
 
 ## Build
 

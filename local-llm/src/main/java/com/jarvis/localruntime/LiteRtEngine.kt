@@ -46,7 +46,7 @@ internal class LiteRtEngine(
             runCatching {
                 check(ready && conversation != null) { "Local model is not loaded." }
                 val output = StringBuilder()
-                conversation!!.sendMessageAsync(prompt).collect { message -> output.append(message.text) }
+                conversation!!.sendMessageAsync(prompt).collect { message -> output.append(message) }
                 output.toString().trim().also { check(it.isNotBlank()) { "The local model returned an empty response." } }
             }
         }

@@ -150,6 +150,7 @@ private fun JarvisScreen(
     }
     LaunchedEffect(ttsReady) {
         if (ttsReady) {
+            preferences.speechRate = 1.75f
             val voices = tts.voices.orEmpty()
             val chosen = voices.firstOrNull { it.name == preferences.preferredVoiceName }
                 ?: voices.firstOrNull { it.name.contains("female", ignoreCase = true) && it.locale.language == "fa" }

@@ -25,9 +25,13 @@ class ResumableModelDownloadWorker(appContext: Context, params: WorkerParameters
         val key = "download_" + id
         finalFile.parentFile?.mkdirs()
         createChannel()
-        setForeground(foreground(name, 0, "در حال آماده‌سازی دانلود"))
         var connection: HttpURLConnection? = null
         try {
+            // Set state before starting foreground work so a foreground-service
+            // startup failure is recorded as FAILED instead of leaving the UI at 0 MB.
+            prefs.edit().putString("$key.state", "DOWNLOADING")
+                .putString("$key.error", "").apply()
+            setForeground(foreground(name, 0, "در حال آماده‌سازی دانلود"))
             if (prefs.getBoolean("$key.cancel", false)) {
                 partFile.delete()
                 prefs.edit().putString("$key.state", "CANCELLED").apply()
@@ -81,10 +85,13 @@ class ResumableModelDownloadWorker(appContext: Context, params: WorkerParameters
                         }
                         val count = input.read(buffer)
                         if (count < 0) break
+                        if (count == 0) continue
                         output.write(buffer, 0, count)
                         downloaded += count
-                        if (downloaded - lastNotify >= 512 * 1024 || (total > 0 && downloaded >= total)) {
-                            prefs.edit().putLong("$key.bytes", downloaded).apply()
+                        // Persist progress frequently so the UI and diagnostics
+                        // never appear frozen at 0 MB during a slow connection.
+                        prefs.edit().putLong("$key.bytes", downloaded).apply()
+                        if (downloaded - lastNotify >= 128 * 1024 || (total > 0 && downloaded >= total)) {
                             val pct = if (total > 0) (downloaded * 100 / total).toInt() else 0
                             setProgress(androidx.work.workDataOf("bytes" to downloaded, "total" to total))
                             setForeground(foreground(name, pct, "$downloaded bytes received"))

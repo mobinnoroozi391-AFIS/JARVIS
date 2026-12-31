@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.Settings
 import org.json.JSONObject
 
+/** Executes only explicit, validated Android capabilities selected by the AI agent. */
 class AndroidToolExecutor(private val context: Context) {
     fun execute(name: String, args: JSONObject): String = try {
         when (name) {

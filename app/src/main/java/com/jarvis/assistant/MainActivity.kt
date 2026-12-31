@@ -600,14 +600,30 @@ private fun LocalModelsPanel(
                     ModelDownloadState.COMPLETE -> Text("وضعیت: دانلود شده · ${manager.modelFile(spec).length() / 1_000_000} MB")
                     ModelDownloadState.FAILED -> Text("وضعیت: ناموفق · ${status.message}")
                 }
+                if (status.downloadedBytes > 0L && status.state != ModelDownloadState.COMPLETE) {
+                    val totalText = if (status.totalBytes > 0L) " از ${status.totalBytes / 1_000_000} MB" else ""
+                    Text("دریافت‌شده: ${status.downloadedBytes / 1_000_000} MB$totalText")
+                    if (status.progress != null) {
+                        androidx.compose.material3.LinearProgressIndicator(progress = { status.progress }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!manager.isDownloaded(spec)) {
-                        Button(enabled = status.state != ModelDownloadState.QUEUED && status.state != ModelDownloadState.DOWNLOADING,
-                            onClick = {
+                        when (status.state) {
+                            ModelDownloadState.DOWNLOADING, ModelDownloadState.QUEUED -> {
+                                Button(onClick = { manager.pause(spec); statusMessage = "درخواست توقف دانلود ثبت شد؛ بخش دریافت‌شده حفظ می‌شود."; refresh++ }) { Text("توقف موقت") }
+                                Button(onClick = { manager.cancel(spec); statusMessage = "دانلود لغو شد و فایل ناقص پاک شد."; refresh++ }) { Text("لغو") }
+                            }
+                            ModelDownloadState.PAUSED, ModelDownloadState.FAILED -> {
+                                Button(onClick = { manager.resume(spec); statusMessage = "ادامه دانلود از بخش ذخیره‌شده..."; refresh++ }) { Text("ادامه دانلود") }
+                                Button(onClick = { manager.cancel(spec); statusMessage = "دانلود لغو شد."; refresh++ }) { Text("لغو") }
+                            }
+                            else -> Button(onClick = {
                                 runCatching { manager.download(spec) }
-                                    .onSuccess { statusMessage = "دانلود ${spec.name} به سیستم دانلود اندروید سپرده شد."; refresh++ }
+                                    .onSuccess { statusMessage = "دانلود ${spec.name} شروع شد."; refresh++ }
                                     .onFailure { statusMessage = "شروع دانلود ناموفق بود: ${it.message}" }
-                            }) { Text(if (status.state == ModelDownloadState.FAILED) "تلاش دوباره" else "دانلود") }
+                            }) { Text("دانلود") }
+                        }
                     } else {
                         Button(enabled = activeEngine?.id != "local:${spec.id}", onClick = {
                             scope.launch {

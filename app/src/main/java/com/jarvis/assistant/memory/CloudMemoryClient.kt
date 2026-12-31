@@ -26,7 +26,7 @@ class CloudMemoryClient(context: Context) {
     fun configure(workerBaseUrl: String, pairingCode: String) {
         val base = workerBaseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "HTTPS required" }
-        require(pairingCode.length >= 16) { "Pairing code must contain at least 16 characters" }
+        require(pairingCode.trim().length >= 16) { "Pairing code must contain at least 16 characters" }
         prefs.putString("base_url", base)
         prefs.putString("pairing_code", pairingCode.trim())
     }
@@ -62,7 +62,10 @@ class CloudMemoryClient(context: Context) {
                 val value = JSONObject()
                     .put("id", item.id).put("kind", item.kind).put("text", item.text)
                     .put("createdAt", item.createdAt).put("updatedAt", item.updatedAt)
+                    .put("sourceDeviceLabel", item.sourceDeviceLabel).put("importance", item.importance)
                 if (item.deletedAt != null) value.put("deletedAt", item.deletedAt)
+                if (item.eventAt != null) value.put("eventAt", item.eventAt)
+                if (item.locationLabel != null) value.put("locationLabel", item.locationLabel)
                 array.put(value)
             }
             request("$base/v1/memories", "POST", JSONObject().put("items", array).toString(), token).optInt("accepted")
@@ -81,7 +84,12 @@ class CloudMemoryClient(context: Context) {
                 StoredMemory(
                     id = item.getString("id"), kind = item.getString("kind"), text = item.getString("text"),
                     createdAt = item.getLong("createdAt"), updatedAt = item.getLong("updatedAt"),
-                    syncState = 0, deletedAt = if (item.isNull("deletedAt")) null else item.getLong("deletedAt")
+                    syncState = 0, deletedAt = if (item.isNull("deletedAt")) null else item.getLong("deletedAt"),
+                    sourceDeviceId = item.optString("sourceDeviceId", ""),
+                    sourceDeviceLabel = item.optString("sourceDeviceLabel", "Unknown device"),
+                    eventAt = if (item.isNull("eventAt")) null else item.optLong("eventAt"),
+                    locationLabel = if (item.isNull("locationLabel")) null else item.optString("locationLabel"),
+                    importance = item.optInt("importance", 0)
                 )
             }
             MemoryPage(items, response.optString("nextCursor", cursor))

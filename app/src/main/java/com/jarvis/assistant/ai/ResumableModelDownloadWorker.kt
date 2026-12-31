@@ -60,9 +60,13 @@ class ResumableModelDownloadWorker(appContext: Context, params: WorkerParameters
                     var downloaded = offset
                     var lastNotify = 0L
                     while (true) {
-                        if (isStopped || prefs.getBoolean("$key.cancel", false)) {
+                        if (prefs.getBoolean("$key.cancel", false)) {
                             partFile.delete()
                             prefs.edit().putString("$key.state", "CANCELLED").apply()
+                            return Result.success()
+                        }
+                        if (isStopped) {
+                            prefs.edit().putString("$key.state", "PAUSED").putLong("$key.bytes", downloaded).apply()
                             return Result.success()
                         }
                         if (prefs.getBoolean("$key.pause", false)) {

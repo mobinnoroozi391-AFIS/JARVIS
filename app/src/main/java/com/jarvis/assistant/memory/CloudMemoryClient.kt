@@ -26,7 +26,7 @@ class CloudMemoryClient(context: Context) {
     fun configure(workerBaseUrl: String, pairingCode: String) {
         val base = workerBaseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "HTTPS required" }
-        require(pairingCode.trim().length >= 16) { "Pairing code must contain at least 16 characters" }
+        require(pairingCode.trim().length >= 32) { "Pairing code must contain at least 32 characters" }
         prefs.putString("base_url", base)
         prefs.putString("pairing_code", pairingCode.trim())
         prefs.putString("memory_e2ee_key", MemoryPayloadCrypto.deriveKey(pairingCode.trim()))

@@ -55,7 +55,7 @@ class MemoryRepository(private val context: Context) {
         }
     }
 
-    suspend fun dailyCandidates(limit: Int = 10) = dao.dailyCandidates(limit.coerceIn(1, 20))
+    suspend fun dailyCandidates(limit: Int = 10): List<StoredMemory> {\n        val calendar = java.util.Calendar.getInstance().apply {\n            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)\n            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)\n        }\n        return dao.dailyCandidates(calendar.timeInMillis, limit.coerceIn(1, 20))\n    }
     suspend fun pruneOldShortTerm(days: Int = 14): Int =
         dao.pruneSyncedShortTerm(System.currentTimeMillis() - days.coerceAtLeast(1) * 86_400_000L)
 

@@ -63,4 +63,12 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
+configurations.matching { it.name.endsWith("CompileClasspath") }.configureEach {
+    resolutionStrategy.force(
+        "org.jetbrains.kotlin:kotlin-stdlib:2.3.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0"
+    )
+}
+
 kapt { correctErrorTypes = true }

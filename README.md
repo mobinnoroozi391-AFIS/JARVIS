@@ -42,11 +42,11 @@
 5. Do not use D1 for large files, photos, or audio; it stores compact structured memory records.
 
 
-### End-to-end memory encryption (v1)
+### Memory payload encryption (v1) — security limitation
 
-- Memory text and location labels are encrypted on each Android device with AES-256-GCM before upload; the Worker and D1 store only the encrypted payload for those fields.
-- The shared AES key is derived on-device using PBKDF2-HMAC-SHA256 (210,000 iterations) from the high-entropy pairing code. The derived key is stored in Android Keystore-backed encrypted preferences and is never sent to Cloudflare.
-- Every device must be configured with the same pairing code (at least 32 characters). If a device loses its derived key, it must be paired again using that same code. Losing the pairing code means the encrypted cloud payloads cannot be recovered.
-- Record IDs, kind, timestamps, device provenance, importance and deletion state remain visible to the Worker for synchronization. This is payload E2EE, not metadata hiding.
-- Existing cloud rows that predate E2EE are still readable as legacy plaintext. They become encrypted when a device next uploads an updated version; they are not retroactively encrypted until then.
-- Room's local memory table remains plaintext within Android app-private storage; this change protects cloud-synced payloads in transit and at rest in D1, not local database contents. Do not store passwords or recovery secrets as memories.
+- Memory text and location labels are encrypted on Android with AES-256-GCM before upload. Record IDs, kinds, timestamps, device provenance, importance and deletion state remain visible to the Worker.
+- The AES key is derived on-device with PBKDF2-HMAC-SHA256 (210,000 iterations) from the pairing code. However, that same pairing code is sent to the Worker during device pairing and is also configured as a Worker secret. A Worker operator with access to that secret can therefore derive the payload key.
+- **This implementation is client-side payload encryption, not true end-to-end encryption against the Cloudflare Worker/operator.** Do not describe it as E2EE and do not store highly sensitive secrets in shared memory.
+- The derived key is stored in Android Keystore-backed encrypted preferences. Room's local memory table remains plaintext in app-private storage.
+- Existing cloud rows created before payload encryption may remain plaintext until they are updated by a device.
+- A proper E2EE upgrade requires a separate high-entropy memory secret that is never sent to the Worker, plus a safe key-sharing and migration flow for already-paired devices. That migration is not implemented in this version.

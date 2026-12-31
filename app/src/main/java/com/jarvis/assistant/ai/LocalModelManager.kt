@@ -37,7 +37,8 @@ class LocalModelManager(context: Context) {
 
     fun download(spec: LocalModelSpec) {
         val file = modelFile(spec)
-        if (file.isFile && file.length() >= spec.approximateDownloadMb * 900_000L) return
+        if (status(spec).state == ModelDownloadState.COMPLETE) return
+        if (file.exists() && !file.delete()) throw IllegalStateException("فایل مدل ناقص یا نامعتبر است و حذف آن ممکن نشد.")
         prefs.edit().putBoolean(key(spec.id) + ".pause", false).putBoolean(key(spec.id) + ".cancel", false)
             .putString(key(spec.id) + ".state", "QUEUED").putString(key(spec.id) + ".error", "").apply()
         enqueue(spec)
@@ -79,9 +80,12 @@ class LocalModelManager(context: Context) {
         val file = modelFile(spec)
         val part = partFile(spec)
         val k = key(spec.id)
-        if (file.isFile && file.length() >= spec.approximateDownloadMb * 900_000L) {
-            return ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
+        val savedTotal = prefs.getLong("${key(spec.id)}.total", -1L)
+        val savedState = prefs.getString("${key(spec.id)}.state", null)
+        if (file.isFile && savedState == "COMPLETE" && savedTotal > 0L && file.length() == savedTotal) {
+            return ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), savedTotal)
         }
+        if (file.exists() && (savedState == "COMPLETE" || (savedTotal > 0L && file.length() != savedTotal))) file.delete()
         val state = prefs.getString("$k.state", null)
         val bytes = maxOf(prefs.getLong("$k.bytes", 0L), if (part.exists()) part.length() else 0L)
         val total = prefs.getLong("$k.total", -1L)

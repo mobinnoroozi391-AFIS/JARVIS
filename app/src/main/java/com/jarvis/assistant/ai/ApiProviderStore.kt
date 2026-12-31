@@ -36,11 +36,11 @@ class ApiProviderStore(context: Context) {
 
     fun replace(providers: List<ApiProviderConfig>) {
         val array = JSONArray()
-        providers.forEach { p ->
+        providers.forEachIndexed { index, p ->
             array.put(JSONObject().apply {
                 put("id", p.id); put("name", p.displayName); put("url", p.baseUrl)
                 put("model", p.model); put("key", p.apiKey); put("enabled", p.enabled)
-                put("priority", p.priority); put("timeout", p.timeoutMs)
+                put("priority", index); put("timeout", p.timeoutMs)
             })
         }
         secure.putString("providers", array.toString())

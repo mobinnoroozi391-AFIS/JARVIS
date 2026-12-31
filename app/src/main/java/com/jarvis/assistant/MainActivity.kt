@@ -48,6 +48,7 @@ import com.jarvis.assistant.memory.JarvisMemory
 import com.jarvis.assistant.memory.CloudMemoryClient
 import com.jarvis.assistant.memory.MemoryRepository
 import com.jarvis.assistant.memory.MemorySyncCoordinator
+import com.jarvis.assistant.memory.MemorySyncScheduler
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -136,6 +137,7 @@ private fun JarvisScreen(
 
     LaunchedEffect(memory, memoryRepository) {
         memoryRepository.importLegacy(memory.read())
+        MemorySyncScheduler.schedule(appContext)
         memoryReady = true
     }
 
@@ -201,6 +203,7 @@ private fun JarvisScreen(
         // Fast path first: deterministic local Android actions never wait for an AI network call.
         val local = fastRouter.execute(text)
         if (local.handled) {
+            scope.launch { memoryRepository.recordEvent("فرمان: $text\nنتیجه: ${local.message}", 2) }
             response = local.message
             speakIfReady(local.message)
             return
@@ -387,6 +390,7 @@ private fun JarvisScreen(
             Text(if (showProviderSettings) "بستن تنظیمات API" else "مدیریت APIهای ابری")
         }
         Text("حافظه ابری: " + cloudStatus)
+        Text("پس از جفت‌سازی، همگام‌سازی دوطرفه در پس‌زمینه و هنگام اتصال اینترنت انجام می‌شود؛ اجرای دستی هم در دسترس است.", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(value = workerUrl, onValueChange = { workerUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("آدرس Worker حافظه") }, singleLine = true)
         OutlinedTextField(value = pairingCode, onValueChange = { pairingCode = it }, modifier = Modifier.fillMaxWidth(), label = { Text("کد جفت‌سازی") }, singleLine = true)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -396,7 +400,10 @@ private fun JarvisScreen(
                     busy = true
                     scope.launch {
                         val result = cloudMemory.pair(device.manufacturer + " " + device.model)
-                        cloudStatus = result.fold({ "جفت‌سازی انجام شد." }, { "خطای جفت‌سازی: " + (it.message ?: "نامشخص") })
+                        cloudStatus = result.fold({
+                            MemorySyncScheduler.schedule(appContext)
+                            "جفت‌سازی انجام شد؛ همگام‌سازی خودکار هنگام اتصال اینترنت فعال شد."
+                        }, { "خطای جفت‌سازی: " + (it.message ?: "نامشخص") })
                         pairingCode = ""
                         busy = false
                     }

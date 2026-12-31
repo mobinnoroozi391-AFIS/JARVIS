@@ -157,7 +157,7 @@ private fun JarvisScreen() {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startSpeechInput(context) { speechLauncher.launch(it) }
+        if (granted) startSpeechInput(context, speechLanguage) { speechLauncher.launch(it) }
         else response = "برای ورودی صوتی باید مجوز میکروفون را فعال کنی."
     }
 

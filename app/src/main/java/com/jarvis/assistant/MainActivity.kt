@@ -400,7 +400,7 @@ private fun JarvisScreen(
                     cloudMemory.configure(workerUrl, pairingCode)
                     busy = true
                     scope.launch {
-                        val result = cloudMemory.pair(device.manufacturer + " " + device.model)
+                        val result = cloudMemory.pair(device.manufacturer + " " + device.model, memoryRepository.localDeviceId())
                         cloudStatus = result.fold({
                             MemorySyncScheduler.schedule(appContext)
                             "جفت‌سازی انجام شد؛ همگام‌سازی خودکار هنگام اتصال اینترنت فعال شد."

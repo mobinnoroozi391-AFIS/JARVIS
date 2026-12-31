@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
-@Entity(tableName = "memories", indices = [Index("kind"), Index("updatedAt"), Index("syncState")])
+@Entity(tableName = "memories", indices = [Index("kind"), Index("updatedAt"), Index("syncState"), Index("sourceDeviceId"), Index("eventAt")])
 data class StoredMemory(
     @PrimaryKey val id: String,
     val kind: String,
@@ -12,7 +12,12 @@ data class StoredMemory(
     val createdAt: Long,
     val updatedAt: Long,
     val syncState: Int = 0,
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    val sourceDeviceId: String = "",
+    val sourceDeviceLabel: String = "Unknown device",
+    val eventAt: Long? = null,
+    val locationLabel: String? = null,
+    val importance: Int = 0
 )
 
 @Dao
@@ -33,15 +38,30 @@ interface MemoryDao {
     suspend fun getById(id: String): StoredMemory?
     @Query("SELECT COUNT(*) FROM memories WHERE deletedAt IS NULL")
     suspend fun count(): Int
+    @Query("SELECT * FROM memories WHERE deletedAt IS NULL AND kind='SHORT_TERM' ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun dailyCandidates(limit: Int): List<StoredMemory>
+    @Query("DELETE FROM memories WHERE kind='SHORT_TERM' AND syncState=0 AND createdAt<:before")
+    suspend fun pruneSyncedShortTerm(before: Long): Int
 }
 
-@Database(entities = [StoredMemory::class], version = 1, exportSchema = true)
+@Database(entities = [StoredMemory::class], version = 2, exportSchema = true)
 abstract class MemoryDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     companion object {
         @Volatile private var instance: MemoryDatabase? = null
         fun get(context: Context): MemoryDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, MemoryDatabase::class.java, "jarvis-memory.db")
+                .addMigrations(object : Migration(1, 2) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL("ALTER TABLE memories ADD COLUMN sourceDeviceId TEXT NOT NULL DEFAULT ''")
+                        db.execSQL("ALTER TABLE memories ADD COLUMN sourceDeviceLabel TEXT NOT NULL DEFAULT 'Unknown device'")
+                        db.execSQL("ALTER TABLE memories ADD COLUMN eventAt INTEGER")
+                        db.execSQL("ALTER TABLE memories ADD COLUMN locationLabel TEXT")
+                        db.execSQL("ALTER TABLE memories ADD COLUMN importance INTEGER NOT NULL DEFAULT 0")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_memories_sourceDeviceId ON memories(sourceDeviceId)")
+                        db.execSQL("CREATE INDEX IF NOT EXISTS index_memories_eventAt ON memories(eventAt)")
+                    }
+                })
                 .build().also { instance = it }
         }
     }

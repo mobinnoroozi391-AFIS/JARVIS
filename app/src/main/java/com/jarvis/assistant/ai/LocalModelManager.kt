@@ -1,14 +1,18 @@
 package com.jarvis.assistant.ai
 
-import android.app.DownloadManager
 import android.content.Context
-import android.database.Cursor
-import android.net.Uri
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 enum class ModelDownloadState { NOT_DOWNLOADED, QUEUED, DOWNLOADING, PAUSED, COMPLETE, FAILED }
 data class ModelDownloadStatus(
-    val state: ModelDownloadState, val downloadedBytes: Long = 0, val totalBytes: Long = -1,
+    val state: ModelDownloadState,
+    val downloadedBytes: Long = 0,
+    val totalBytes: Long = -1,
     val message: String = ""
 ) {
     val progress: Float? get() = if (totalBytes > 0) (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else null
@@ -16,80 +20,89 @@ data class ModelDownloadStatus(
 
 class LocalModelManager(context: Context) {
     private val app = context.applicationContext
-    private val downloads = app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-    private val prefs = app.getSharedPreferences("jarvis_local_models", Context.MODE_PRIVATE)
+    private val work = WorkManager.getInstance(app)
+    private val prefs = app.getSharedPreferences(ResumableModelDownloadWorker.PREFS, Context.MODE_PRIVATE)
     private val modelDir: File = app.getExternalFilesDir("models") ?: File(app.filesDir, "models")
     fun modelFile(spec: LocalModelSpec) = File(modelDir, spec.fileName)
+    private fun partFile(spec: LocalModelSpec) = File(modelDir, spec.fileName + ".part")
+    private fun key(id: String) = "download_" + id
+    private fun workName(id: String) = "jarvis-model-" + id
 
-    /** Persist selected model ID; model weights remain in app-specific files across APK updates. */
     fun setActiveModel(id: String?) {
-        prefs.edit().putString("active_model_id", id).apply()
+        app.getSharedPreferences("jarvis_local_models", Context.MODE_PRIVATE).edit().putString("active_model_id", id).apply()
     }
+    fun activeModelId(): String? = app.getSharedPreferences("jarvis_local_models", Context.MODE_PRIVATE).getString("active_model_id", null)
 
-    fun activeModelId(): String? = prefs.getString("active_model_id", null)
     fun isDownloaded(spec: LocalModelSpec): Boolean = status(spec).state == ModelDownloadState.COMPLETE
 
-    fun download(spec: LocalModelSpec): Long {
-        if (isDownloaded(spec)) return -1L
+    fun download(spec: LocalModelSpec) {
+        val file = modelFile(spec)
+        if (file.isFile && file.length() >= spec.approximateDownloadMb * 900_000L) return
+        prefs.edit().putBoolean(key(spec.id) + ".pause", false).putBoolean(key(spec.id) + ".cancel", false)
+            .putString(key(spec.id) + ".state", "QUEUED").putString(key(spec.id) + ".error", "").apply()
+        enqueue(spec)
+    }
+
+    fun resume(spec: LocalModelSpec) {
+        prefs.edit().putBoolean(key(spec.id) + ".pause", false).putBoolean(key(spec.id) + ".cancel", false)
+            .putString(key(spec.id) + ".state", "QUEUED").putString(key(spec.id) + ".error", "").apply()
+        enqueue(spec)
+    }
+
+    private fun enqueue(spec: LocalModelSpec) {
         modelDir.mkdirs()
-        val request = DownloadManager.Request(Uri.parse(spec.downloadUrl))
-            .setTitle("JARVIS · ${spec.name}")
-            .setDescription("Downloading local AI model")
-            .setMimeType("application/octet-stream")
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(false)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-            .setDestinationInExternalFilesDir(app, "models", spec.fileName)
-        val id = downloads.enqueue(request)
-        prefs.edit().putLong(key(spec.id), id).apply()
-        return id
+        val data = Data.Builder()
+            .putString(ResumableModelDownloadWorker.KEY_ID, spec.id)
+            .putString(ResumableModelDownloadWorker.KEY_URL, spec.downloadUrl)
+            .putString(ResumableModelDownloadWorker.KEY_NAME, spec.name)
+            .putString(ResumableModelDownloadWorker.KEY_PATH, modelFile(spec).absolutePath)
+            .build()
+        val request = OneTimeWorkRequestBuilder<ResumableModelDownloadWorker>()
+            .setInputData(data)
+            .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 20, TimeUnit.SECONDS)
+            .build()
+        work.enqueueUniqueWork(workName(spec.id), ExistingWorkPolicy.REPLACE, request)
+    }
+
+    fun pause(spec: LocalModelSpec) {
+        prefs.edit().putBoolean(key(spec.id) + ".pause", true).putString(key(spec.id) + ".state", "PAUSED").apply()
+    }
+
+    fun cancel(spec: LocalModelSpec) {
+        prefs.edit().putBoolean(key(spec.id) + ".cancel", true).putBoolean(key(spec.id) + ".pause", false)
+            .putString(key(spec.id) + ".state", "CANCELLED").apply()
+        work.cancelUniqueWork(workName(spec.id))
+        partFile(spec).delete()
     }
 
     fun status(spec: LocalModelSpec): ModelDownloadStatus {
         val file = modelFile(spec)
-        val id = prefs.getLong(key(spec.id), -1L)
-        if (id < 0L) {
-            return if (file.isFile && file.length() >= spec.approximateDownloadMb * 900_000L)
-                ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
+        val part = partFile(spec)
+        val k = key(spec.id)
+        if (file.isFile && file.length() >= spec.approximateDownloadMb * 900_000L) {
+            return ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
+        }
+        val state = prefs.getString("$k.state", null)
+        val bytes = maxOf(prefs.getLong("$k.bytes", 0L), if (part.exists()) part.length() else 0L)
+        val total = prefs.getLong("$k.total", -1L)
+        val message = prefs.getString("$k.error", "") ?: ""
+        return when (state) {
+            "QUEUED" -> ModelDownloadStatus(ModelDownloadState.QUEUED, bytes, total)
+            "DOWNLOADING" -> ModelDownloadStatus(ModelDownloadState.DOWNLOADING, bytes, total)
+            "PAUSED" -> ModelDownloadStatus(ModelDownloadState.PAUSED, bytes, total, "دانلود متوقف شده؛ فایل ناقص حفظ شده است.")
+            "FAILED" -> ModelDownloadStatus(ModelDownloadState.FAILED, bytes, total, message)
+            "CANCELLED" -> ModelDownloadStatus(ModelDownloadState.NOT_DOWNLOADED)
+            else -> if (part.exists() && part.length() > 0L)
+                ModelDownloadStatus(ModelDownloadState.PAUSED, part.length(), total, "بخش قبلی دانلود حفظ شده است؛ ادامه بده.")
             else ModelDownloadStatus(ModelDownloadState.NOT_DOWNLOADED)
         }
-        var cursor: Cursor? = null
-        return try {
-            cursor = downloads.query(DownloadManager.Query().setFilterById(id))
-            if (cursor == null || !cursor.moveToFirst()) {
-                return if (file.isFile && file.length() >= spec.approximateDownloadMb * 900_000L)
-                    ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
-                else ModelDownloadStatus(ModelDownloadState.FAILED, message = "دانلود در سیستم پیدا نشد و فایل مدل قابل تأیید نیست.")
-            }
-            val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-            val got = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-            val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-            when (status) {
-                DownloadManager.STATUS_PENDING -> ModelDownloadStatus(ModelDownloadState.QUEUED, got, total)
-                DownloadManager.STATUS_RUNNING -> ModelDownloadStatus(ModelDownloadState.DOWNLOADING, got, total)
-                DownloadManager.STATUS_PAUSED -> ModelDownloadStatus(ModelDownloadState.PAUSED, got, total, "دانلود موقتاً متوقف شده است.")
-                DownloadManager.STATUS_SUCCESSFUL -> if (
-                    file.isFile && file.length() >= spec.approximateDownloadMb * 900_000L
-                ) ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
-                else ModelDownloadStatus(ModelDownloadState.FAILED, message = "فایل دانلود ناقص یا نامعتبر است؛ دوباره دانلود کن.")
-                DownloadManager.STATUS_FAILED -> {
-                    val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                    ModelDownloadStatus(ModelDownloadState.FAILED, got, total, "خطای دانلود: $reason")
-                }
-                else -> ModelDownloadStatus(ModelDownloadState.NOT_DOWNLOADED)
-            }
-        } catch (e: Exception) {
-            ModelDownloadStatus(ModelDownloadState.FAILED, message = e.message ?: "خطای بررسی دانلود")
-        } finally { cursor?.close() }
     }
 
     fun delete(spec: LocalModelSpec): Boolean {
-        val id = prefs.getLong(key(spec.id), -1L)
-        if (id >= 0L) downloads.remove(id)
-        prefs.edit().remove(key(spec.id)).apply()
+        cancel(spec)
         if (activeModelId() == spec.id) setActiveModel(null)
-        val file = modelFile(spec)
-        return !file.exists() || file.delete()
+        val final = modelFile(spec)
+        val removed = !final.exists() || final.delete()
+        return removed && (!partFile(spec).exists() || partFile(spec).delete())
     }
-    private fun key(id: String) = "download_$id"
 }

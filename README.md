@@ -35,6 +35,7 @@
 
 ## Security and limitations
 1. Keep `AUTH_SECRET` and `PAIRING_CODE` as Cloudflare Worker secrets; never put them in source control or the APK.
+2. Memory text is currently stored as readable text in the local Room database and D1. HTTPS and device tokens protect transport and access, but end-to-end encryption at rest is not implemented yet; do not save highly sensitive secrets as memories.
 2. Pair only devices that should share the same memory account.
 3. Location is optional and is not inferred from a device label. It is only stored when a trusted location source explicitly supplies it.
 4. WorkManager and Android battery management do not guarantee immediate sync; queued records remain local and retry when eligible.

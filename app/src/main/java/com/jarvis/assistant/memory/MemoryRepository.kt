@@ -12,6 +12,8 @@ class MemoryRepository(private val context: Context) {
         get() = devicePrefs.getString("device_id", null) ?: UUID.randomUUID().toString().also {
             devicePrefs.edit().putString("device_id", it).apply()
         }
+    fun localDeviceId(): String = deviceId
+
     private val deviceLabel: String
         get() = (Build.MANUFACTURER + " " + Build.MODEL).trim().take(80)
 

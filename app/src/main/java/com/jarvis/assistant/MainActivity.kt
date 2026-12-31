@@ -103,7 +103,24 @@ private fun JarvisScreen() {
     }
 
     val tts = remember(context) {
-        TextToSpeech(context) { status -> ttsReady = status == TextToSpeech.SUCCESS }
+        TextToSpeech(context) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (status == TextToSpeech.SUCCESS) {
+                val voices = tts.voices.orEmpty()
+                val saved = preferences.preferredVoiceName
+                val voice = voices.firstOrNull { it.name == saved }
+                    ?: voices.firstOrNull { it.name.contains("female", ignoreCase = true) && it.locale.language == "fa" }
+                    ?: voices.firstOrNull { it.name.contains("female", ignoreCase = true) && it.locale.language == "en" }
+                    ?: voices.firstOrNull { it.locale.language == "fa" }
+                    ?: voices.firstOrNull { it.locale.language == "en" }
+                if (voice != null) {
+                    tts.voice = voice
+                    preferredVoiceName = voice.name
+                    preferences.preferredVoiceName = voice.name
+                }
+                voiceStatus = "موتور گفتار آماده است؛ " + voices.size + " صدای نصب‌شده شناسایی شد."
+            } else voiceStatus = "راه‌اندازی موتور گفتار ناموفق بود."
+        }
     }
     DisposableEffect(tts) { onDispose { tts.shutdown() } }
     DisposableEffect(activeLocalEngine) { onDispose { activeLocalEngine?.close() } }

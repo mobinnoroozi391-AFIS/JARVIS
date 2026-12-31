@@ -2,6 +2,8 @@ package com.jarvis.assistant.memory
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "memories", indices = [Index("kind"), Index("updatedAt"), Index("syncState"), Index("sourceDeviceId"), Index("eventAt")])

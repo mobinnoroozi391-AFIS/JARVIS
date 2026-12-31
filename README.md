@@ -1,5 +1,12 @@
 # JARVIS
 
+## Version 0.8.0 — foreground Hey JARVIS listener
+
+- User-started foreground microphone service keeps a visible ongoing notification while listening.
+- Listens for the English wake phrase `Hey JARVIS`, then captures one command in the configured Persian or English language and hands it to the assistant.
+- The service can be stopped from the app or its notification.
+- This uses Android's installed speech-recognition provider in a restart loop; it is not a dedicated low-power offline wake-word model. Recognition availability, latency, network use, battery consumption, and behavior under vendor battery restrictions vary by device. Android may stop microphone services in some situations; this cannot be guaranteed to listen through reboot, force-stop, or system restrictions.
+
 Android personal assistant foundation built with Kotlin and Jetpack Compose.
 
 ## Version 0.4.0 — indexed memory and cloud sync foundation
@@ -29,7 +36,7 @@ Android personal assistant foundation built with Kotlin and Jetpack Compose.
 | Model download, integrity verification and lifecycle | Not yet implemented |
 | Remote device command transport | Not yet implemented |
 | General-purpose Android action tools | Not yet implemented |
-| Always-on wake word | Not implemented |
+| Hey JARVIS foreground wake listener | Implemented as a user-started service using Android speech recognition; device validation and dedicated offline wake-word model pending |
 
 ## Memory design
 

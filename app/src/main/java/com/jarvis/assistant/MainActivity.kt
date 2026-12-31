@@ -21,12 +21,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -51,7 +56,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Color(0xFF64D8CB),
+                    onPrimary = Color(0xFF062B2A),
+                    secondary = Color(0xFF8EA7FF),
+                    background = Color(0xFF080D18),
+                    surface = Color(0xFF111A2B),
+                    surfaceVariant = Color(0xFF1B2940)
+                )
+            ) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     JarvisScreen()
                 }
@@ -83,6 +97,8 @@ private fun JarvisScreen() {
     var memoryReady by remember { mutableStateOf(false) }
     var showProviderSettings by remember { mutableStateOf(false) }
     var providerName by remember { mutableStateOf("Provider 1") }
+    var providerId by remember { mutableStateOf("") }
+    var providerRevision by remember { mutableIntStateOf(0) }
     var baseUrl by remember { mutableStateOf("") }
     var modelName by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
@@ -153,7 +169,7 @@ private fun JarvisScreen() {
         val local = fastRouter.execute(text)
         if (local.handled) {
             response = local.message
-            if (local.success) speakIfReady(local.message)
+            speakIfReady(local.message)
             return
         }
         busy = true
@@ -168,9 +184,13 @@ private fun JarvisScreen() {
                         "در حال حاضر مغز هوش مصنوعی در دسترس نیست: ${outcome.reason}\n" +
                             "برای استفاده از API، مشخصات ارائه‌دهنده را از تنظیمات اضافه کن."
                 }
-                if (outcome is com.jarvis.assistant.ai.AssistantOutcome.Answer) speakIfReady(outcome.text)
+                speakIfReady(when (outcome) {
+                    is com.jarvis.assistant.ai.AssistantOutcome.Answer -> outcome.text
+                    is com.jarvis.assistant.ai.AssistantOutcome.Failed -> response
+                })
             } catch (e: Exception) {
                 response = "خطای اجرای درخواست: ${e.message ?: "خطای نامشخص"}"
+                speakIfReady(response)
             } finally {
                 busy = false
             }
@@ -192,19 +212,33 @@ private fun JarvisScreen() {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("JARVIS", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-        Text("Your personal AI companion · فارسی / English")
-        Button(onClick = {
-            assistantEnabled = !assistantEnabled
-            preferences.assistantEnabled = assistantEnabled
-            response = if (assistantEnabled) "JARVIS فعال شد. آماده‌ام با تو صحبت کنم." else "JARVIS غیرفعال شد."
-            if (!assistantEnabled) tts.stop()
-        }) { Text(if (assistantEnabled) "● JARVIS فعال است" else "○ فعال‌سازی JARVIS") }
-        Text("تنظیمات و مدل‌های دانلودشده در به‌روزرسانی عادی برنامه حفظ می‌شوند.", style = MaterialTheme.typography.bodySmall)
-        Text("دستگاه: ${device.manufacturer} ${device.model} · RAM: ${device.totalRamMb / 1024} GB · رده پیشنهادی: ${device.recommendedTier()}")
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("JARVIS", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+                Text("PERSONAL AI · فارسی / ENGLISH", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+                Button(onClick = {
+                    assistantEnabled = !assistantEnabled
+                    preferences.assistantEnabled = assistantEnabled
+                    response = if (assistantEnabled) "JARVIS فعال شد. آماده‌ام با تو صحبت کنم." else "JARVIS غیرفعال شد."
+                    if (!assistantEnabled) tts.stop()
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (assistantEnabled) "● JARVIS فعال است" else "○ فعال‌سازی JARVIS")
+                }
+                Text("به‌روزرسانی معمولی برنامه، مدل‌های دانلودشده و تنظیمات را حفظ می‌کند.", style = MaterialTheme.typography.bodySmall)
+                Text("دستگاه: ${device.manufacturer} ${device.model} · RAM: ${device.totalRamMb / 1024} GB · رده پیشنهادی: ${device.recommendedTier()}")
+            }
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
         LocalModelsPanel(
             context = appContext,
             manager = localModelManager,
@@ -217,6 +251,13 @@ private fun JarvisScreen() {
             onBusyChanged = { busy = it },
             onMessage = { response = it }
         )
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("گفت‌وگو با JARVIS", style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(
             value = command, onValueChange = { command = it },
             modifier = Modifier.fillMaxWidth(), label = { Text("فرمانت را بنویس") },
@@ -232,15 +273,22 @@ private fun JarvisScreen() {
             if (granted) startSpeechInput(context, speechLanguage) { speechLauncher.launch(it) }
             else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }) { Text(if (speechLanguage == "fa-IR") "فرمان صوتی فارسی" else "English voice command") }
-        Text(voiceStatus, style = MaterialTheme.typography.bodySmall)
+        Text(voiceStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
         Text("زبان پاسخ صوتی", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { outputLanguage = "auto"; preferences.outputLanguage = outputLanguage }) { Text(if (outputLanguage == "auto") "✓ خودکار" else "خودکار") }
             Button(onClick = { outputLanguage = "fa"; preferences.outputLanguage = outputLanguage }) { Text(if (outputLanguage == "fa") "✓ همیشه فارسی" else "همیشه فارسی") }
             Button(onClick = { outputLanguage = "en"; preferences.outputLanguage = outputLanguage }) { Text(if (outputLanguage == "en") "✓ English" else "English") }
         }
-        Button(onClick = { showProviderSettings = !showProviderSettings }) {
-            Text(if (showProviderSettings) "بستن تنظیمات API" else "تنظیم API هوش مصنوعی")
+        }
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(onClick = { showProviderSettings = !showProviderSettings }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (showProviderSettings) "بستن تنظیمات API" else "مدیریت APIهای ابری")
         }
         Text("حافظه ابری: " + cloudStatus)
         OutlinedTextField(value = workerUrl, onValueChange = { workerUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("آدرس Worker حافظه") }, singleLine = true)
@@ -268,32 +316,77 @@ private fun JarvisScreen() {
             }) { Text("همگام‌سازی") }
         }
         if (showProviderSettings) {
-            Text("ارائه‌دهنده OpenAI-compatible؛ آدرس پایه باید HTTPS باشد.")
-            OutlinedTextField(providerName, { providerName = it }, Modifier.fillMaxWidth(), label = { Text("نام ارائه‌دهنده") }, singleLine = true)
-            OutlinedTextField(baseUrl, { baseUrl = it }, Modifier.fillMaxWidth(), label = { Text("Base URL") }, singleLine = true)
+            Text("ترتیب APIها همان ترتیب تلاش است؛ ابتدا شماره ۱ و سپس ۲، ۳ و ... .")
+            providerRevision.let { Text("ارائه‌دهنده‌های ذخیره‌شده: ${providerStore.getAll().size}") }
+            providerStore.getAll().forEachIndexed { index, provider ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text("${index + 1}. ${provider.displayName}", style = MaterialTheme.typography.titleMedium)
+                                Text("${provider.model} · ${provider.baseUrl}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Switch(checked = provider.enabled, onCheckedChange = {
+                                providerStore.setEnabled(provider.id, it); providerRevision++
+                            })
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(enabled = index > 0, onClick = { providerStore.move(provider.id, -1); providerRevision++ }) { Text("↑") }
+                            Button(enabled = index < providerStore.getAll().lastIndex, onClick = { providerStore.move(provider.id, 1); providerRevision++ }) { Text("↓") }
+                            Button(onClick = {
+                                providerId = provider.id
+                                providerName = provider.displayName
+                                baseUrl = provider.baseUrl
+                                modelName = provider.model
+                                apiKey = provider.apiKey
+                            }) { Text("ویرایش") }
+                            Button(onClick = {
+                                providerStore.remove(provider.id); providerRevision++
+                                if (providerId == provider.id) providerId = ""
+                            }) { Text("حذف") }
+                        }
+                    }
+                }
+            }
+            Text(if (providerId.isBlank()) "افزودن API جدید (در انتهای صف)" else "ویرایش API انتخاب‌شده")
+            OutlinedTextField(providerName, { providerName = it }, Modifier.fillMaxWidth(), label = { Text("نام نمایشی") }, singleLine = true)
+            OutlinedTextField(baseUrl, { baseUrl = it }, Modifier.fillMaxWidth(), label = { Text("Base URL؛ بدون /chat/completions") }, singleLine = true)
             OutlinedTextField(modelName, { modelName = it }, Modifier.fillMaxWidth(), label = { Text("نام مدل") }, singleLine = true)
-            OutlinedTextField(apiKey, { apiKey = it }, Modifier.fillMaxWidth(), label = { Text("API Key (فقط روی همین دستگاه)") }, singleLine = true)
-            Button(onClick = {
-                val current = providerStore.getAll().toMutableList()
-                current.removeAll { it.id == providerName.trim() }
-                current.add(ApiProviderConfig(
-                    id = providerName.trim().ifBlank { "provider-${System.currentTimeMillis()}" },
-                    displayName = providerName.trim().ifBlank { "Provider" },
-                    baseUrl = baseUrl.trim(), model = modelName.trim(), apiKey = apiKey,
-                    priority = current.size, enabled = true
-                ))
-                providerStore.replace(current)
-                response = "تنظیم API روی همین دستگاه ذخیره شد. برای فعال‌شدن، آدرس و مدل معتبر لازم است."
-            }) { Text("ذخیره API") }
-            Text("توجه: در این نسخه فقط اتصال OpenAI-compatible آماده است؛ کلیدها با حافظه مشترک همگام نمی‌شوند.")
+            OutlinedTextField(apiKey, { apiKey = it }, Modifier.fillMaxWidth(), label = { Text("API Key (رمزگذاری‌شده روی دستگاه)") }, singleLine = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    val id = providerId.ifBlank { "provider-" + System.currentTimeMillis() }
+                    val existing = providerStore.getAll().firstOrNull { it.id == id }
+                    providerStore.upsert(ApiProviderConfig(
+                        id = id,
+                        displayName = providerName.trim().ifBlank { id },
+                        baseUrl = baseUrl.trim(),
+                        model = modelName.trim(),
+                        apiKey = apiKey,
+                        enabled = true,
+                        priority = existing?.priority ?: providerStore.getAll().size
+                    ))
+                    providerId = id
+                    providerRevision++
+                    response = "API ذخیره شد. ترتیب آن در فهرست مشخص است."
+                }, enabled = baseUrl.startsWith("https://") && modelName.isNotBlank()) { Text("ذخیره API") }
+                Button(onClick = {
+                    providerId = ""; providerName = ""; baseUrl = ""; modelName = ""; apiKey = ""
+                }) { Text("API جدید") }
+            }
+            Text("در این نسخه، APIهای سازگار با OpenAI Chat Completions پشتیبانی می‌شوند. کلیدها با حافظه ابری همگام نمی‌شوند.")
         }
-        Spacer(Modifier.height(4.dp))
-        Text(response, style = MaterialTheme.typography.bodyLarge)
-        Text(
-            "فرمان‌های قطعی ابتدا بدون اینترنت اجرا می‌شوند. درخواست‌های ناشناخته به APIهای فعال می‌روند. " +
-                "مدل محلی انتخاب‌شده در اولویت است و پس از آن APIهای ابری فعال بررسی می‌شوند.",
-            style = MaterialTheme.typography.bodyMedium
-        )
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("پاسخ JARVIS", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Text(response, style = MaterialTheme.typography.bodyLarge)
+                Text("فرمان‌های محلیِ شناخته‌شده بدون اینترنت اجرا می‌شوند. برای پرسش‌ها، APIهای ابری به ترتیب تنظیم‌شده امتحان می‌شوند و در صورت شکست، مدل محلی انتخاب‌شده وارد عمل می‌شود.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
 

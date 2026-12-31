@@ -37,11 +37,11 @@ class CloudMemoryClient(context: Context) {
         prefs.remove("token"); prefs.remove("device_id"); prefs.remove("pairing_code")
     }
 
-    suspend fun pair(deviceLabel: String): Result<PairingResult> = withContext(Dispatchers.IO) {
+    suspend fun pair(deviceLabel: String, stableDeviceId: String? = null): Result<PairingResult> = withContext(Dispatchers.IO) {
         runCatching {
             val base = requireNotNull(prefs.getString("base_url")) { "Worker URL not configured" }
             val code = requireNotNull(prefs.getString("pairing_code")) { "Pairing code not configured" }
-            val deviceId = prefs.getString("device_id") ?: java.util.UUID.randomUUID().toString()
+            val deviceId = stableDeviceId ?: prefs.getString("device_id") ?: java.util.UUID.randomUUID().toString()
             val response = request("$base/v1/pair", "POST",
                 JSONObject().put("pairingCode", code).put("deviceId", deviceId).put("label", deviceLabel).toString(), null)
             val result = PairingResult(response.getString("deviceId"), response.getString("token"), response.getLong("expiresAt"))

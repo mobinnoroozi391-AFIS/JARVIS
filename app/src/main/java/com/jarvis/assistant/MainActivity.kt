@@ -54,6 +54,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import java.util.Locale
 
+private data class JarvisChatMessage(val fromUser: Boolean, val text: String)
+
 class MainActivity : ComponentActivity() {
     private val incomingVoiceCommand = mutableStateOf<String?>(null)
 
@@ -113,6 +115,7 @@ private fun JarvisScreen(
     val device = remember(appContext) { DeviceProfile.detect(appContext) }
 
     var command by remember { mutableStateOf("") }
+    val chatMessages = remember { mutableStateListOf<JarvisChatMessage>() }
     var response by remember { mutableStateOf("سلام. من JARVIS هستم. فرمانت را بنویس یا بگو.") }
     var busy by remember { mutableStateOf(false) }
     var memoryReady by remember { mutableStateOf(false) }
@@ -202,23 +205,28 @@ private fun JarvisScreen(
         if (text.isBlank() || busy) return
         if (!memoryReady) { response = "در حال آماده‌سازی حافظه..."; return }
         busy = true
+        chatMessages.add(JarvisChatMessage(true, text))
+        command = ""
         response = "در حال بررسی درخواست با هوش مصنوعی..."
         scope.launch {
             try {
                 val outcome = orchestrator.answerUnknownCommand(text)
-                response = when (outcome) {
-                    is com.jarvis.assistant.ai.AssistantOutcome.Answer ->
-                        "${outcome.text}\n\nمنبع پاسخ: ${outcome.source}"
+                val assistantText = when (outcome) {
+                    is com.jarvis.assistant.ai.AssistantOutcome.Answer -> outcome.text
                     is com.jarvis.assistant.ai.AssistantOutcome.Failed ->
                         "در حال حاضر مغز هوش مصنوعی در دسترس نیست: ${outcome.reason}\n" +
                             "برای استفاده از API، مشخصات ارائه‌دهنده را از تنظیمات اضافه کن."
                 }
-                speakIfReady(when (outcome) {
-                    is com.jarvis.assistant.ai.AssistantOutcome.Answer -> outcome.text
-                    is com.jarvis.assistant.ai.AssistantOutcome.Failed -> response
-                })
+                response = when (outcome) {
+                    is com.jarvis.assistant.ai.AssistantOutcome.Answer ->
+                        "${outcome.text}\n\nمنبع پاسخ: ${outcome.source}"
+                    is com.jarvis.assistant.ai.AssistantOutcome.Failed -> assistantText
+                }
+                chatMessages.add(JarvisChatMessage(false, assistantText))
+                speakIfReady(assistantText)
             } catch (e: Exception) {
                 response = "خطای اجرای درخواست: ${e.message ?: "خطای نامشخص"}"
+                chatMessages.add(JarvisChatMessage(false, response))
                 speakIfReady(response)
             } finally {
                 busy = false
@@ -350,6 +358,23 @@ private fun JarvisScreen(
         ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("گفت‌وگو با JARVIS", style = MaterialTheme.typography.titleLarge)
+        if (chatMessages.isEmpty()) {
+            Text("پیام‌ها و پاسخ‌های JARVIS اینجا نمایش داده می‌شوند.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+        } else {
+            chatMessages.forEach { message ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (message.fromUser) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(if (message.fromUser) "تو" else "JARVIS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                        Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        }
         OutlinedTextField(
             value = command, onValueChange = { command = it },
             modifier = Modifier.fillMaxWidth(), label = { Text("فرمانت را بنویس") },

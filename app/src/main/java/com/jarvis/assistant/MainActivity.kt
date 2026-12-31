@@ -66,6 +66,7 @@ private fun JarvisScreen() {
     val appContext = remember(context) { context.applicationContext }
     val fastRouter = remember(appContext) { LocalCommandRouter(appContext) }
     val providerStore = remember(appContext) { ApiProviderStore(appContext) }
+    val preferences = remember(appContext) { JarvisPreferences(appContext) }
     val memory = remember(appContext) { JarvisMemory(appContext) }
     val cloudMemory = remember(appContext) { CloudMemoryClient(appContext) }
     val memoryRepository = remember(appContext) { MemoryRepository(appContext) }
@@ -89,7 +90,10 @@ private fun JarvisScreen() {
     var pairingCode by remember { mutableStateOf("") }
     var cloudStatus by remember { mutableStateOf(if (cloudMemory.isPaired()) "دستگاه جفت شده است." else "حافظه ابری متصل نیست.") }
     var ttsReady by remember { mutableStateOf(false) }
-    var speechLanguage by remember { mutableStateOf("fa-IR") }
+    var speechLanguage by remember { mutableStateOf(preferences.inputLanguage) }
+    var outputLanguage by remember { mutableStateOf(preferences.outputLanguage) }
+    var assistantEnabled by remember { mutableStateOf(preferences.assistantEnabled) }
+    var preferredVoiceName by remember { mutableStateOf(preferences.preferredVoiceName) }
     var voiceStatus by remember { mutableStateOf("موتور صوتی آماده‌سازی می‌شود.") }
     val scope = rememberCoroutineScope()
 
@@ -117,6 +121,7 @@ private fun JarvisScreen() {
     }
 
     fun executeCommand(text: String) {
+        if (!assistantEnabled) { response = "JARVIS غیرفعال است. ابتدا آن را فعال کن."; return }
         if (text.isBlank() || busy) return
         if (!memoryReady) { response = "در حال آماده‌سازی حافظه..."; return }
         // Fast path first: deterministic local Android actions never wait for an AI network call.
@@ -165,15 +170,25 @@ private fun JarvisScreen() {
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("JARVIS", style = MaterialTheme.typography.headlineLarge)
-        Text("نسخه 0.6.0 · حافظه Room + رمزنگاری Keystore + مسیریابی هوش مصنوعی")
+        Text("JARVIS", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
+        Text("Your personal AI companion · فارسی / English")
+        Button(onClick = {
+            assistantEnabled = !assistantEnabled
+            preferences.assistantEnabled = assistantEnabled
+            response = if (assistantEnabled) "JARVIS فعال شد. آماده‌ام با تو صحبت کنم." else "JARVIS غیرفعال شد."
+            if (!assistantEnabled) tts.stop()
+        }) { Text(if (assistantEnabled) "● JARVIS فعال است" else "○ فعال‌سازی JARVIS") }
+        Text("تنظیمات و مدل‌های دانلودشده در به‌روزرسانی عادی برنامه حفظ می‌شوند.", style = MaterialTheme.typography.bodySmall)
         Text("دستگاه: ${device.manufacturer} ${device.model} · RAM: ${device.totalRamMb / 1024} GB · رده پیشنهادی: ${device.recommendedTier()}")
         LocalModelsPanel(
             context = appContext,
             manager = localModelManager,
             profile = device,
             activeEngine = activeLocalEngine,
-            onEngineChanged = { activeLocalEngine = it },
+            onEngineChanged = { engine ->
+                activeLocalEngine = engine
+                localModelManager.setActiveModel(engine?.id?.removePrefix("local:"))
+            },
             onBusyChanged = { busy = it },
             onMessage = { response = it }
         )
@@ -184,8 +199,8 @@ private fun JarvisScreen() {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(enabled = !busy && memoryReady, onClick = { executeCommand(command) }) { Text(if (busy) "در حال اجرا..." else "اجرا") }
-            Button(onClick = { speechLanguage = "fa-IR"; voiceStatus = "زبان گفتار: فارسی" }) { Text(if (speechLanguage == "fa-IR") "✓ فارسی" else "فارسی") }
-            Button(onClick = { speechLanguage = "en-US"; voiceStatus = "Speech language: English" }) { Text(if (speechLanguage == "en-US") "✓ English" else "English") }
+            Button(onClick = { speechLanguage = "fa-IR"; preferences.inputLanguage = speechLanguage; voiceStatus = "زبان ورودی: فارسی" }) { Text(if (speechLanguage == "fa-IR") "✓ ورودی فارسی" else "ورودی فارسی") }
+            Button(onClick = { speechLanguage = "en-US"; preferences.inputLanguage = speechLanguage; voiceStatus = "Input: English" }) { Text(if (speechLanguage == "en-US") "✓ Input English" else "Input English") }
         }
         Button(enabled = !busy, onClick = {
             val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -193,6 +208,12 @@ private fun JarvisScreen() {
             else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }) { Text(if (speechLanguage == "fa-IR") "فرمان صوتی فارسی" else "English voice command") }
         Text(voiceStatus, style = MaterialTheme.typography.bodySmall)
+        Text("زبان پاسخ صوتی", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { outputLanguage = "auto"; preferences.outputLanguage = outputLanguage }) { Text(if (outputLanguage == "auto") "✓ خودکار" else "خودکار") }
+            Button(onClick = { outputLanguage = "fa"; preferences.outputLanguage = outputLanguage }) { Text(if (outputLanguage == "fa") "✓ همیشه فارسی" else "همیشه فارسی") }
+            Button(onClick = { outputLanguage = "en"; preferences.outputLanguage = outputLanguage }) { Text(if (outputLanguage == "en") "✓ English" else "English") }
+        }
         Button(onClick = { showProviderSettings = !showProviderSettings }) {
             Text(if (showProviderSettings) "بستن تنظیمات API" else "تنظیم API هوش مصنوعی")
         }

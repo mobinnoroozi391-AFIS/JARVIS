@@ -44,6 +44,8 @@ interface MemoryDao {
     suspend fun dailyCandidates(since: Long, limit: Int): List<StoredMemory>
     @Query("DELETE FROM memories WHERE kind='SHORT_TERM' AND syncState=0 AND createdAt<:before")
     suspend fun pruneSyncedShortTerm(before: Long): Int
+    @Query("DELETE FROM memories WHERE kind='OPERATIONAL' AND syncState=0 AND createdAt<:before")
+    suspend fun pruneSyncedOperational(before: Long): Int
 }
 
 @Database(entities = [StoredMemory::class], version = 2, exportSchema = true)

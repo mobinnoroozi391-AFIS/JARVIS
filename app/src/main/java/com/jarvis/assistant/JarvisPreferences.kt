@@ -24,8 +24,8 @@ class JarvisPreferences(context: Context) {
         set(value) { prefs.edit().putString("preferred_voice_name", value).apply() }
 
     var speechRate: Float
-        get() = prefs.getFloat("speech_rate", 0.95f)
-        set(value) { prefs.edit().putFloat("speech_rate", value.coerceIn(0.75f, 1.25f)).apply() }
+        get() = prefs.getFloat("speech_rate", 1.75f)
+        set(value) { prefs.edit().putFloat("speech_rate", value.coerceIn(0.5f, 2.0f)).apply() }
 
     var speechPitch: Float
         get() = prefs.getFloat("speech_pitch", 1.05f)

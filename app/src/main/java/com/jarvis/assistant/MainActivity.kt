@@ -125,12 +125,13 @@ private fun JarvisScreen(
     var pairingCode by remember { mutableStateOf("") }
     var cloudStatus by remember { mutableStateOf(if (cloudMemory.isPaired()) "دستگاه جفت شده است." else "حافظه ابری متصل نیست.") }
     var ttsReady by remember { mutableStateOf(false) }
+    var pendingSpeech by remember { mutableStateOf<String?>(null) }
     var speechLanguage by remember { mutableStateOf(preferences.inputLanguage) }
     var outputLanguage by remember { mutableStateOf(preferences.outputLanguage) }
     var assistantEnabled by remember { mutableStateOf(preferences.assistantEnabled) }
     var preferredVoiceName by remember { mutableStateOf(preferences.preferredVoiceName) }
     var voiceStatus by remember { mutableStateOf("موتور صوتی آماده‌سازی می‌شود.") }
-    var wakeListening by remember { mutableStateOf(false) }
+    var wakeListening by remember { mutableStateOf(WakeWordService.isRunning) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(memory, memoryRepository) {
@@ -160,7 +161,11 @@ private fun JarvisScreen(
     DisposableEffect(tts) { onDispose { tts.shutdown() } }
     DisposableEffect(activeLocalEngine) { onDispose { activeLocalEngine?.close() } }
     fun speakIfReady(message: String) {
-        if (!ttsReady) { voiceStatus = "موتور تبدیل متن به گفتار آماده نیست."; return }
+        if (!ttsReady) {
+            pendingSpeech = message
+            voiceStatus = "پاسخ آماده است؛ منتظر آماده‌شدن موتور گفتار می‌مانم."
+            return
+        }
         val isPersian = when (outputLanguage) {
             "fa" -> true
             "en" -> false
@@ -179,6 +184,14 @@ private fun JarvisScreen(
         tts.setPitch(preferences.speechPitch)
         val result = tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis-response")
         voiceStatus = if (result == TextToSpeech.SUCCESS) "پاسخ صوتی در حال پخش است." else "پخش پاسخ صوتی ناموفق بود."
+    }
+
+    LaunchedEffect(ttsReady, pendingSpeech) {
+        val queued = pendingSpeech
+        if (ttsReady && !queued.isNullOrBlank()) {
+            pendingSpeech = null
+            speakIfReady(queued)
+        }
     }
 
     fun executeCommand(text: String) {
@@ -243,10 +256,20 @@ private fun JarvisScreen(
             response = "شروع سرویس بیدارباش ناموفق بود: ${e.message ?: "مجوز یا محدودیت سیستم"}"
         }
     }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> startWakeListener() }
+    fun requestNotificationThenStart() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else startWakeListener()
+    }
     val wakePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startWakeListener()
+        if (granted) requestNotificationThenStart()
         else response = "برای بیدارباش دائمی باید مجوز میکروفون را بدهی."
     }
 
@@ -289,7 +312,7 @@ private fun JarvisScreen(
                             wakeListening = false
                             response = "گوش‌دادن پس‌زمینه متوقف شد."
                         } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            startWakeListener()
+                            requestNotificationThenStart()
                         } else {
                             wakePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         }

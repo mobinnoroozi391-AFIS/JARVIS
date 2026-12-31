@@ -89,6 +89,8 @@ private fun JarvisScreen() {
     var pairingCode by remember { mutableStateOf("") }
     var cloudStatus by remember { mutableStateOf(if (cloudMemory.isPaired()) "دستگاه جفت شده است." else "حافظه ابری متصل نیست.") }
     var ttsReady by remember { mutableStateOf(false) }
+    var speechLanguage by remember { mutableStateOf("fa-IR") }
+    var voiceStatus by remember { mutableStateOf("موتور صوتی آماده‌سازی می‌شود.") }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(memory, memoryRepository) {
@@ -101,12 +103,17 @@ private fun JarvisScreen() {
     }
     DisposableEffect(tts) { onDispose { tts.shutdown() } }
     DisposableEffect(activeLocalEngine) { onDispose { activeLocalEngine?.close() } }
-    LaunchedEffect(ttsReady) {
-        if (ttsReady) tts.setLanguage(Locale("fa", "IR"))
-    }
-
     fun speakIfReady(message: String) {
-        if (ttsReady) tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis-response")
+        if (!ttsReady) { voiceStatus = "موتور تبدیل متن به گفتار آماده نیست."; return }
+        val isPersian = message.any { it in '\u0600'..'\u06FF' }
+        val locale = if (isPersian) Locale("fa", "IR") else Locale.US
+        if (tts.isLanguageAvailable(locale) < TextToSpeech.LANG_AVAILABLE) {
+            voiceStatus = if (isPersian) "صدای فارسی روی دستگاه نصب نیست." else "صدای انگلیسی روی دستگاه نصب نیست."
+            return
+        }
+        tts.setLanguage(locale)
+        val result = tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis-response")
+        voiceStatus = if (result == TextToSpeech.SUCCESS) "پاسخ صوتی در حال پخش است." else "پخش پاسخ صوتی ناموفق بود."
     }
 
     fun executeCommand(text: String) {
@@ -177,12 +184,15 @@ private fun JarvisScreen() {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(enabled = !busy && memoryReady, onClick = { executeCommand(command) }) { Text(if (busy) "در حال اجرا..." else "اجرا") }
-            Button(enabled = !busy, onClick = {
-                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                if (granted) startSpeechInput(context) { speechLauncher.launch(it) }
-                else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }) { Text("فرمان صوتی") }
+            Button(onClick = { speechLanguage = "fa-IR"; voiceStatus = "زبان گفتار: فارسی" }) { Text(if (speechLanguage == "fa-IR") "✓ فارسی" else "فارسی") }
+            Button(onClick = { speechLanguage = "en-US"; voiceStatus = "Speech language: English" }) { Text(if (speechLanguage == "en-US") "✓ English" else "English") }
         }
+        Button(enabled = !busy, onClick = {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (granted) startSpeechInput(context, speechLanguage) { speechLauncher.launch(it) }
+            else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }) { Text(if (speechLanguage == "fa-IR") "فرمان صوتی فارسی" else "English voice command") }
+        Text(voiceStatus, style = MaterialTheme.typography.bodySmall)
         Button(onClick = { showProviderSettings = !showProviderSettings }) {
             Text(if (showProviderSettings) "بستن تنظیمات API" else "تنظیم API هوش مصنوعی")
         }
@@ -241,13 +251,20 @@ private fun JarvisScreen() {
     }
 }
 
-private fun startSpeechInput(context: android.content.Context, launch: (Intent) -> Unit) {
+private fun startSpeechInput(context: android.content.Context, languageTag: String, launch: (Intent) -> Unit) {
     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
-        putExtra(RecognizerIntent.EXTRA_PROMPT, "فرمانت را بگو")
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        putExtra(RecognizerIntent.EXTRA_PROMPT, if (languageTag == "fa-IR") "فرمانت را بگو" else "Speak your command")
     }
-    try { launch(intent) } catch (_: Exception) { /* Speech recognition activity unavailable. */ }
+    try {
+        if (!android.speech.SpeechRecognizer.isRecognitionAvailable(context)) throw IllegalStateException("No speech recognition service is installed")
+        launch(intent)
+    } catch (e: Exception) {
+        android.widget.Toast.makeText(context, "Speech recognition unavailable: ${e.message ?: "unknown"}", android.widget.Toast.LENGTH_LONG).show()
+    }
 }
 
 

@@ -15,12 +15,18 @@ class AndroidToolExecutor(private val context: Context) {
                 val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 val match = context.packageManager.queryIntentActivities(launcher, 0)
                     .firstOrNull { it.loadLabel(context.packageManager).toString().contains(requested, true) }
-                    ?: return "ERROR: No installed launchable app matched the requested name."
-                val launch = context.packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
-                    ?: return "ERROR: Android did not provide a launch intent."
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(launch)
-                "SUCCESS: Opened " + match.loadLabel(context.packageManager).toString()
+                if (match == null) {
+                    "ERROR: No installed launchable app matched the requested name."
+                } else {
+                    val launch = context.packageManager.getLaunchIntentForPackage(match.activityInfo.packageName)
+                    if (launch == null) {
+                        "ERROR: Android did not provide a launch intent."
+                    } else {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(launch)
+                        "SUCCESS: Opened " + match.loadLabel(context.packageManager).toString()
+                    }
+                }
             }
             "web_search" -> {
                 val query = args.optString("query").trim()

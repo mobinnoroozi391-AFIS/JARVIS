@@ -112,13 +112,43 @@ private fun JarvisScreen(
     val aiRouter = remember(providerStore, localModelManager, appContext) {
         AiRouter(providerStore) {
             activeLocalEngine?.takeIf { it.isReady } ?: run {
-                val savedSpec = LocalModelCatalog.find(localModelManager.activeModelId().orEmpty())
-                if (savedSpec == null || !localModelManager.isDownloaded(savedSpec)) null
-                else {
-                    val restored = LocalModelAdapter(appContext, savedSpec, localModelManager.modelFile(savedSpec))
-                    val loaded = restored.load()
-                    if (loaded.isSuccess && restored.isReady) { activeLocalEngine = restored; restored }
-                    else { restored.close(); null }
+                // Restore the previously selected model first. If no selection was
+                // saved (for example after an older app version), automatically
+                // try any fully downloaded catalog model instead of silently
+                // disabling local fallback.
+                val selectedId = localModelManager.activeModelId()
+                val candidates = buildList {
+                    LocalModelCatalog.find(selectedId.orEmpty())
+                        ?.takeIf { localModelManager.isDownloaded(it) }
+                        ?.let { add(it) }
+                    LocalModelCatalog.models
+                        .filter { it.id != selectedId && localModelManager.isDownloaded(it) }
+                        .forEach { add(it) }
+                }
+                var lastFailure: String? = null
+                var restoredEngine: LocalModelAdapter? = null
+                for (spec in candidates) {
+                    val candidate = try {
+                        LocalModelAdapter(appContext, spec, localModelManager.modelFile(spec))
+                    } catch (e: Exception) {
+                        lastFailure = "${spec.name}: ${e.message ?: e.javaClass.simpleName}"
+                        continue
+                    }
+                    val loaded = try { candidate.load() } catch (e: Exception) { Result.failure(e) }
+                    if (loaded.isSuccess && candidate.isReady) {
+                        restoredEngine = candidate
+                        break
+                    }
+                    lastFailure = "${spec.name}: ${loaded.exceptionOrNull()?.message ?: "runtime did not become ready"}"
+                    candidate.close()
+                }
+                if (restoredEngine != null) {
+                    activeLocalEngine = restoredEngine
+                    restoredEngine
+                } else if (candidates.isEmpty()) {
+                    throw IllegalStateException("No complete local model is available. Download a model in Local Models, then load it once.")
+                } else {
+                    throw IllegalStateException("Downloaded local models could not be loaded. " + (lastFailure ?: "Unknown LiteRT-LM error"))
                 }
             }
         }

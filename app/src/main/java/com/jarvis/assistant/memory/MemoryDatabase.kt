@@ -40,7 +40,7 @@ interface MemoryDao {
     suspend fun getById(id: String): StoredMemory?
     @Query("SELECT COUNT(*) FROM memories WHERE deletedAt IS NULL")
     suspend fun count(): Int
-    @Query("SELECT * FROM memories WHERE deletedAt IS NULL AND kind='SHORT_TERM' AND createdAt>=:since ORDER BY createdAt DESC LIMIT :limit")
+    @Query("SELECT * FROM memories WHERE deletedAt IS NULL AND kind IN ('SHORT_TERM','OPERATIONAL') AND createdAt>=:since ORDER BY createdAt DESC LIMIT :limit")
     suspend fun dailyCandidates(since: Long, limit: Int): List<StoredMemory>
     @Query("DELETE FROM memories WHERE kind='SHORT_TERM' AND syncState=0 AND createdAt<:before")
     suspend fun pruneSyncedShortTerm(before: Long): Int

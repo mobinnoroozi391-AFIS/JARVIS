@@ -256,8 +256,8 @@ private fun LocalModelsPanel(
     context: android.content.Context,
     manager: LocalModelManager,
     profile: DeviceProfile,
-    activeEngine: LiteRtLocalModelEngine?,
-    onEngineChanged: (LiteRtLocalModelEngine?) -> Unit,
+    activeEngine: LocalModelAdapter?,
+    onEngineChanged: (LocalModelAdapter?) -> Unit,
     onBusyChanged: (Boolean) -> Unit,
     onMessage: (String) -> Unit
 ) {
@@ -314,7 +314,7 @@ private fun LocalModelsPanel(
                                     statusMessage = "در حال بارگذاری ${spec.name}؛ ممکن است چند ثانیه طول بکشد..."
                                     activeEngine?.close()
                                     onEngineChanged(null)
-                                    val candidate = LiteRtLocalModelEngine(context, spec, manager.modelFile(spec))
+                                    val candidate = LocalModelAdapter(context, spec, manager.modelFile(spec))
                                     val result = candidate.load()
                                     result.fold(
                                         onSuccess = {

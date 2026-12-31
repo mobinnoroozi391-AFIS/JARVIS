@@ -53,8 +53,11 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    private val incomingVoiceCommand = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        incomingVoiceCommand.value = intent?.getStringExtra(EXTRA_VOICE_COMMAND)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -67,15 +70,31 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    JarvisScreen()
+                    JarvisScreen(
+                        incomingVoiceCommand = incomingVoiceCommand.value,
+                        onVoiceCommandConsumed = { incomingVoiceCommand.value = null }
+                    )
                 }
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incomingVoiceCommand.value = intent.getStringExtra(EXTRA_VOICE_COMMAND)
+    }
+
+    companion object {
+        const val EXTRA_VOICE_COMMAND = "com.jarvis.assistant.extra.VOICE_COMMAND"
+    }
 }
 
 @Composable
-private fun JarvisScreen() {
+private fun JarvisScreen(
+    incomingVoiceCommand: String?,
+    onVoiceCommandConsumed: () -> Unit
+) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
     val fastRouter = remember(appContext) { LocalCommandRouter(appContext) }
@@ -111,6 +130,7 @@ private fun JarvisScreen() {
     var assistantEnabled by remember { mutableStateOf(preferences.assistantEnabled) }
     var preferredVoiceName by remember { mutableStateOf(preferences.preferredVoiceName) }
     var voiceStatus by remember { mutableStateOf("موتور صوتی آماده‌سازی می‌شود.") }
+    var wakeListening by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(memory, memoryRepository) {
@@ -210,6 +230,35 @@ private fun JarvisScreen() {
         if (granted) startSpeechInput(context, speechLanguage) { speechLauncher.launch(it) }
         else response = "برای ورودی صوتی باید مجوز میکروفون را فعال کنی."
     }
+    fun startWakeListener() {
+        val serviceIntent = Intent(context, WakeWordService::class.java).apply {
+            putExtra(WakeWordService.EXTRA_COMMAND_LANGUAGE, speechLanguage)
+        }
+        try {
+            ContextCompat.startForegroundService(context, serviceIntent)
+            wakeListening = true
+            response = "گوش‌دادن پس‌زمینه فعال شد. حالا بگو Hey JARVIS."
+        } catch (e: Exception) {
+            wakeListening = false
+            response = "شروع سرویس بیدارباش ناموفق بود: ${e.message ?: "مجوز یا محدودیت سیستم"}"
+        }
+    }
+    val wakePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startWakeListener()
+        else response = "برای بیدارباش دائمی باید مجوز میکروفون را بدهی."
+    }
+
+    LaunchedEffect(incomingVoiceCommand) {
+        val received = incomingVoiceCommand?.trim().orEmpty()
+        if (received.isNotBlank()) {
+            command = received
+            response = "فرمان صوتی دریافت شد: " + received
+            executeCommand(received)
+            onVoiceCommandConsumed()
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp),
@@ -231,6 +280,30 @@ private fun JarvisScreen() {
                 }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (assistantEnabled) "● JARVIS فعال است" else "○ فعال‌سازی JARVIS")
                 }
+                Button(
+                    onClick = {
+                        if (wakeListening) {
+                            context.startService(Intent(context, WakeWordService::class.java).apply {
+                                action = WakeWordService.ACTION_STOP
+                            })
+                            wakeListening = false
+                            response = "گوش‌دادن پس‌زمینه متوقف شد."
+                        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            startWakeListener()
+                        } else {
+                            wakePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (wakeListening) "■ توقف گوش‌دادن پس‌زمینه" else "🎙 فعال‌سازی Hey JARVIS در پس‌زمینه")
+                }
+                Text(
+                    if (wakeListening) "سرویس میکروفون فعال است؛ اعلان دائمی JARVIS را در نوار اعلان‌ها می‌بینی."
+                    else "برای گوش‌دادن پس‌زمینه، این دکمه را بزن و مجوز میکروفون را تأیید کن.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
                 Text("به‌روزرسانی معمولی برنامه، مدل‌های دانلودشده و تنظیمات را حفظ می‌کند.", style = MaterialTheme.typography.bodySmall)
                 Text("دستگاه: ${device.manufacturer} ${device.model} · RAM: ${device.totalRamMb / 1024} GB · رده پیشنهادی: ${device.recommendedTier()}")
             }

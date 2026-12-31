@@ -56,7 +56,11 @@ class LocalModelManager(context: Context) {
         var cursor: Cursor? = null
         return try {
             cursor = downloads.query(DownloadManager.Query().setFilterById(id))
-            if (cursor == null || !cursor.moveToFirst()) return ModelDownloadStatus(ModelDownloadState.FAILED, message = "دانلود در سیستم پیدا نشد.")
+            if (cursor == null || !cursor.moveToFirst()) {
+                return if (file.isFile && file.length() >= spec.approximateDownloadMb * 900_000L)
+                    ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
+                else ModelDownloadStatus(ModelDownloadState.FAILED, message = "دانلود در سیستم پیدا نشد و فایل مدل قابل تأیید نیست.")
+            }
             val status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
             val got = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
             val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))

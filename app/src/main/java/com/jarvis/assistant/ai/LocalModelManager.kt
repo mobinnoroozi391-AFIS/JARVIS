@@ -20,6 +20,13 @@ class LocalModelManager(context: Context) {
     private val prefs = app.getSharedPreferences("jarvis_local_models", Context.MODE_PRIVATE)
     private val modelDir: File = app.getExternalFilesDir("models") ?: File(app.filesDir, "models")
     fun modelFile(spec: LocalModelSpec) = File(modelDir, spec.fileName)
+
+    /** Persist selected model ID; model weights remain in app-specific files across APK updates. */
+    fun setActiveModel(id: String?) {
+        prefs.edit().putString("active_model_id", id).apply()
+    }
+
+    fun activeModelId(): String? = prefs.getString("active_model_id", null)
     fun isDownloaded(spec: LocalModelSpec): Boolean = status(spec).state == ModelDownloadState.COMPLETE
 
     fun download(spec: LocalModelSpec): Long {
@@ -73,6 +80,7 @@ class LocalModelManager(context: Context) {
         val id = prefs.getLong(key(spec.id), -1L)
         if (id >= 0L) downloads.remove(id)
         prefs.edit().remove(key(spec.id)).apply()
+        if (activeModelId() == spec.id) setActiveModel(null)
         val file = modelFile(spec)
         return !file.exists() || file.delete()
     }

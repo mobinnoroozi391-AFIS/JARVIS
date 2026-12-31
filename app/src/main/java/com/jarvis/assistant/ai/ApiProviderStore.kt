@@ -45,4 +45,32 @@ class ApiProviderStore(context: Context) {
         }
         secure.putString("providers", array.toString())
     }
+
+    /** Save a provider in its current slot, or append a new provider. */
+    fun upsert(provider: ApiProviderConfig) {
+        val current = getAll().toMutableList()
+        val index = current.indexOfFirst { it.id == provider.id }
+        if (index >= 0) current[index] = provider.copy(priority = current[index].priority)
+        else current.add(provider.copy(priority = current.size))
+        replace(current)
+    }
+
+    fun remove(id: String) {
+        replace(getAll().filterNot { it.id == id })
+    }
+
+    fun move(id: String, delta: Int) {
+        val current = getAll().toMutableList()
+        val from = current.indexOfFirst { it.id == id }
+        if (from < 0) return
+        val to = (from + delta).coerceIn(0, current.lastIndex)
+        if (from == to) return
+        val item = current.removeAt(from)
+        current.add(to, item)
+        replace(current)
+    }
+
+    fun setEnabled(id: String, enabled: Boolean) {
+        replace(getAll().map { if (it.id == id) it.copy(enabled = enabled) else it })
+    }
 }

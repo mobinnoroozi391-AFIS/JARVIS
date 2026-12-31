@@ -12,6 +12,34 @@ class LocalCommandRouter(private val context: Context) {
         val command = normalize(rawCommand)
         if (command.isBlank()) return CommandResult(false, "لطفاً فرمانت را بگو یا بنویس.", handled = true)
 
+        // YouTube search: open the official results page with the requested query.
+        val youtubeSearch = Regex("^(?:در\u200c?یوتیوب|توی یوتیوب|youtube)\\s*(?:دنبال|جستجو(?:ی)?|search)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(command)
+        if (youtubeSearch != null) {
+            val query = youtubeSearch.groupValues[1].trim()
+            if (query.isNotBlank()) {
+                val uri = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))
+                return launchIntent(Intent(Intent.ACTION_VIEW, uri).apply {
+                    setPackage("com.google.android.youtube")
+                }, "نتایج جست‌وجوی یوتیوب برای $query")
+            }
+        }
+        // Telegram share sheet lets the user select the recipient and confirm sending.
+        val telegramMessage = Regex("^(?:به\\s+(.+?)\\s+)?(?:در\\s+)?(?:تلگرام\\s+)?(?:پیام|متن)\\s+بفرست\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(command)
+        if (telegramMessage != null) {
+            val recipient = telegramMessage.groupValues[1].trim()
+            val message = telegramMessage.groupValues[2].trim()
+            if (message.isNotBlank()) {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message)
+                    setPackage("org.telegram.messenger")
+                }
+                return launchIntent(send, if (recipient.isBlank()) "ارسال پیام در تلگرام؛ مخاطب را انتخاب کن" else "ارسال پیام به $recipient؛ مخاطب را در تلگرام انتخاب و ارسال را تأیید کن")
+            }
+        }
+
         if (containsAny(command, "تنظیمات", "settings")) {
             return launchIntent(Intent(Settings.ACTION_SETTINGS), "تنظیمات دستگاه")
         }

@@ -133,7 +133,7 @@ class WakeWordService : Service(), RecognitionListener {
         }
 
         if (!listeningForCommand) {
-            val wake = Regex("(?i)\\\\bhey\\\\s+jarvis\\\\b")
+            val wake = Regex("(?i)\\bhey\\s+jarvis\\b")
             val match = wake.find(spoken)
             if (match == null) {
                 scheduleRestart()

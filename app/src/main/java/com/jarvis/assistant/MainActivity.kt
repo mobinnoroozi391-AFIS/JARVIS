@@ -99,7 +99,6 @@ private fun JarvisScreen(
 ) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
-    val fastRouter = remember(appContext) { LocalCommandRouter(appContext) }
     val providerStore = remember(appContext) { ApiProviderStore(appContext) }
     val preferences = remember(appContext) { JarvisPreferences(appContext) }
     val memory = remember(appContext) { JarvisMemory(appContext) }
@@ -109,7 +108,8 @@ private fun JarvisScreen(
     val localModelManager = remember(appContext) { LocalModelManager(appContext) }
     var activeLocalEngine by remember { mutableStateOf<LocalModelAdapter?>(null) }
     val aiRouter = remember(providerStore) { AiRouter(providerStore) { activeLocalEngine?.let { listOf(it) } ?: emptyList() } }
-    val orchestrator = remember(aiRouter, memoryRepository) { AssistantOrchestrator(aiRouter, memoryRepository) }
+    val androidTools = remember(appContext) { AndroidToolExecutor(appContext) }
+    val orchestrator = remember(aiRouter, memoryRepository, androidTools) { AssistantOrchestrator(aiRouter, memoryRepository, androidTools) }
     val device = remember(appContext) { DeviceProfile.detect(appContext) }
 
     var command by remember { mutableStateOf("") }
@@ -201,14 +201,6 @@ private fun JarvisScreen(
         if (!assistantEnabled) { response = "JARVIS غیرفعال است. ابتدا آن را فعال کن."; return }
         if (text.isBlank() || busy) return
         if (!memoryReady) { response = "در حال آماده‌سازی حافظه..."; return }
-        // Fast path first: deterministic local Android actions never wait for an AI network call.
-        val local = fastRouter.execute(text)
-        if (local.handled) {
-            scope.launch { memoryRepository.recordEvent("فرمان: $text\nنتیجه: ${local.message}", 2) }
-            response = local.message
-            speakIfReady(local.message)
-            return
-        }
         busy = true
         response = "در حال بررسی درخواست با هوش مصنوعی..."
         scope.launch {

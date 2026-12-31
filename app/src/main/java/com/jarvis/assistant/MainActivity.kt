@@ -603,8 +603,8 @@ private fun LocalModelsPanel(
                 if (status.downloadedBytes > 0L && status.state != ModelDownloadState.COMPLETE) {
                     val totalText = if (status.totalBytes > 0L) " از ${status.totalBytes / 1_000_000} MB" else ""
                     Text("دریافت‌شده: ${status.downloadedBytes / 1_000_000} MB$totalText")
-                    if (status.progress != null) {
-                        androidx.compose.material3.LinearProgressIndicator(progress = { status.progress }, modifier = Modifier.fillMaxWidth())
+                    status.progress?.let { progress ->
+                        androidx.compose.material3.LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

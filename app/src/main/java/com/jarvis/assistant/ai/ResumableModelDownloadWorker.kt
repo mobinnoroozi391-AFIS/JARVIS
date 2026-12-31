@@ -43,9 +43,14 @@ class ResumableModelDownloadWorker(appContext: Context, params: WorkerParameters
             connection.connect()
             val code = connection.responseCode
             if (offset > 0 && code == HttpURLConnection.HTTP_OK) {
+                // Server ignored Range; restart from byte zero rather than append a full body.
                 partFile.delete()
                 offset = 0L
-            } else if (offset > 0 && code != 206) {
+            } else if (offset > 0 && code == 206) {
+                val contentRange = connection.getHeaderField("Content-Range").orEmpty()
+                val rangeStart = contentRange.removePrefix("bytes ").substringBefore("-").toLongOrNull()
+                if (rangeStart != offset) throw java.io.IOException("پاسخ Range با محل ادامه دانلود سازگار نیست.")
+            } else if (offset > 0) {
                 throw java.io.IOException("سرور ادامه دانلود را نپذیرفت (HTTP $code)")
             } else if (offset == 0L && code !in 200..299) {
                 throw java.io.IOException("پاسخ سرور HTTP $code")
@@ -89,7 +94,8 @@ class ResumableModelDownloadWorker(appContext: Context, params: WorkerParameters
                 }
             }
             val actual = partFile.length()
-            if (total > 0 && actual != total) throw java.io.IOException("دانلود ناقص ماند: $actual از $total بایت")
+            if (total <= 0L) throw java.io.IOException("سرور اندازه نهایی فایل را اعلام نکرد؛ برای جلوگیری از پذیرش فایل ناقص، دانلود تأیید نشد.")
+            if (actual != total) throw java.io.IOException("دانلود ناقص ماند: $actual از $total بایت")
             if (finalFile.exists()) finalFile.delete()
             if (!partFile.renameTo(finalFile)) throw java.io.IOException("ذخیره فایل نهایی ناموفق بود")
             prefs.edit().putString("$key.state", "COMPLETE").putLong("$key.bytes", finalFile.length()).putLong("$key.total", finalFile.length()).putString("$key.error", "").putBoolean("$key.pause", false).apply()

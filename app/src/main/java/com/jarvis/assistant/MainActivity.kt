@@ -109,7 +109,20 @@ private fun JarvisScreen(
     val syncCoordinator = remember(appContext) { MemorySyncCoordinator(appContext, memoryRepository, cloudMemory) }
     val localModelManager = remember(appContext) { LocalModelManager(appContext) }
     var activeLocalEngine by remember { mutableStateOf<LocalModelAdapter?>(null) }
-    val aiRouter = remember(providerStore) { AiRouter(providerStore) { activeLocalEngine?.let { listOf(it) } ?: emptyList() } }
+    val aiRouter = remember(providerStore, localModelManager, appContext) {
+        AiRouter(providerStore) {
+            activeLocalEngine?.takeIf { it.isReady } ?: run {
+                val savedSpec = LocalModelCatalog.find(localModelManager.activeModelId().orEmpty())
+                if (savedSpec == null || !localModelManager.isDownloaded(savedSpec)) null
+                else {
+                    val restored = LocalModelAdapter(appContext, savedSpec, localModelManager.modelFile(savedSpec))
+                    val loaded = restored.load()
+                    if (loaded.isSuccess && restored.isReady) { activeLocalEngine = restored; restored }
+                    else { restored.close(); null }
+                }
+            }
+        }
+    }
     val androidTools = remember(appContext) { AndroidToolExecutor(appContext) }
     val orchestrator = remember(aiRouter, memoryRepository, androidTools) { AssistantOrchestrator(aiRouter, memoryRepository, androidTools) }
     val device = remember(appContext) { DeviceProfile.detect(appContext) }

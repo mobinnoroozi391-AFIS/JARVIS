@@ -9,8 +9,9 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * End-to-end memory payload encryption. The key is derived on-device from the
- * high-entropy pairing code and is never sent to the Worker or stored in D1.
+ * Client-side AES-GCM payload encryption. The current key is derived from the
+ * pairing code, which is also presented to the Worker for device authentication;
+ * therefore this is not end-to-end encryption against the Worker operator.
  */
 internal object MemoryPayloadCrypto {
     private const val PREFIX = "jv1:"

@@ -48,8 +48,11 @@ class LocalModelManager(context: Context) {
     fun status(spec: LocalModelSpec): ModelDownloadStatus {
         val file = modelFile(spec)
         val id = prefs.getLong(key(spec.id), -1L)
-        if (id < 0L) return ModelDownloadStatus(ModelDownloadState.NOT_DOWNLOADED)
-        if (id < 0L) return ModelDownloadStatus(ModelDownloadState.NOT_DOWNLOADED)
+        if (id < 0L) {
+            return if (file.isFile && file.length() >= spec.approximateDownloadMb * 900_000L)
+                ModelDownloadStatus(ModelDownloadState.COMPLETE, file.length(), file.length())
+            else ModelDownloadStatus(ModelDownloadState.NOT_DOWNLOADED)
+        }
         var cursor: Cursor? = null
         return try {
             cursor = downloads.query(DownloadManager.Query().setFilterById(id))

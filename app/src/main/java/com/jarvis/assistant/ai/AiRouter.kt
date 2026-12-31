@@ -1,47 +1,36 @@
 package com.jarvis.assistant.ai
 
-/** Cloud-first failover: ordered APIs first, selected ready local engine last. */
+import kotlinx.coroutines.CancellationException
+
+/** Cloud-first API failover followed by lazy restoration of the selected local model. */
 class AiRouter(
     private val providerStore: ApiProviderStore,
-    private val localEngines: () -> List<LocalModelEngine>
+    private val resolveLocalEngine: suspend () -> LocalModelEngine?
 ) {
     suspend fun answer(prompt: String): Result<AiReply> {
         val failures = mutableListOf<String>()
-        val providers = try {
-            providerStore.getAll().filter { it.enabled }.sortedBy { it.priority }
-        } catch (e: Throwable) {
-            failures += "API settings could not be read: " + (e.message ?: e.javaClass.simpleName)
-            emptyList()
-        }
-
+        val providers = try { providerStore.getAll().filter { it.enabled }.sortedBy { it.priority } }
+        catch (e: Exception) { failures += "API settings: " + (e.message ?: e.javaClass.simpleName); emptyList() }
         for (config in providers) {
             val result = try { OpenAiCompatibleEngine(config).generate(AiRequest(prompt)) }
-            catch (e: Throwable) { Result.failure(e) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { Result.failure(e) }
             val reply = result.getOrNull()
             if (reply != null && reply.text.isNotBlank()) return Result.success(reply)
-            val error = result.exceptionOrNull()?.message ?: "provider returned an empty answer"
-            failures += "API " + config.displayName + ": " + error
+            failures += "API " + config.displayName + ": " + (result.exceptionOrNull()?.message ?: "empty answer")
         }
-
-        val engines = try { localEngines() } catch (e: Throwable) {
-            failures += "Local model lookup failed: " + (e.message ?: e.javaClass.simpleName)
-            emptyList()
-        }
-        val selected = engines.firstOrNull { engine ->
-            try { engine.isReady } catch (_: Throwable) { false }
-        }
-        if (selected != null) {
-            val result = try { selected.generate(AiRequest(prompt)) }
-            catch (e: Throwable) { Result.failure(e) }
+        val local = try { resolveLocalEngine() }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { failures += "Local restore: " + (e.message ?: e.javaClass.simpleName); null }
+        if (local == null) failures += "Selected local model is not loaded or could not be restored. Download and load a model once in Local Models."
+        else {
+            val result = try { local.generate(AiRequest(prompt)) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { Result.failure(e) }
             val reply = result.getOrNull()
             if (reply != null && reply.text.isNotBlank()) return Result.success(reply)
-            failures += "Local " + selected.id + ": " +
-                (result.exceptionOrNull()?.message ?: "local model returned an empty answer")
-        } else {
-            failures += if (engines.isEmpty())
-                "No local model engine is registered. Download and load a local model in JARVIS."
-            else "The selected local model is not ready. Load it before sending a request."
+            failures += "Local " + local.id + ": " + (result.exceptionOrNull()?.message ?: "empty answer")
         }
-        return Result.failure(IllegalStateException("All AI engines failed. " + failures.joinToString(" | ")))
+        return Result.failure(IllegalStateException("All available AI engines failed. " + failures.joinToString(" | ")))
     }
 }

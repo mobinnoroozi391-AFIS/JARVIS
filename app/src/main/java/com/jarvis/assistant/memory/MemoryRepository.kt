@@ -64,8 +64,12 @@ class MemoryRepository(private val context: Context) {
         }
         return dao.dailyCandidates(calendar.timeInMillis, limit.coerceIn(1, 20))
     }
-    suspend fun pruneOldShortTerm(days: Int = 14): Int =
-        dao.pruneSyncedShortTerm(System.currentTimeMillis() - days.coerceAtLeast(1) * 86_400_000L)
+    suspend fun pruneOldShortTerm(days: Int = 14): Int {
+        val now = System.currentTimeMillis()
+        val shortTerm = dao.pruneSyncedShortTerm(now - days.coerceAtLeast(1) * 86_400_000L)
+        val operational = dao.pruneSyncedOperational(now - 30L * 86_400_000L)
+        return shortTerm + operational
+    }
 
     fun observeRecent(limit: Int = 100): Flow<List<StoredMemory>> = dao.observeRecent(limit)
     suspend fun recent(limit: Int = 80): List<StoredMemory> = dao.find(null, limit.coerceIn(1, 500))

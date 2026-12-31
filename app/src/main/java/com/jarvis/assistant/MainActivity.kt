@@ -334,6 +334,24 @@ private fun LocalModelsPanel(
     var statusMessage by remember { mutableStateOf("مدل محلی بارگذاری نشده است.") }
 
     LaunchedEffect(Unit) {
+        val savedId = manager.activeModelId()
+        val savedSpec = LocalModelCatalog.find(savedId.orEmpty())
+        if (savedSpec != null && manager.isDownloaded(savedSpec) && profile.totalRamMb >= savedSpec.recommendedMinRamMb) {
+            onBusyChanged(true)
+            try {
+                val restored = LocalModelAdapter(context, savedSpec, manager.modelFile(savedSpec))
+                restored.load().fold(
+                    onSuccess = {
+                        onEngineChanged(restored)
+                        statusMessage = "مدل قبلی " + savedSpec.name + " پس از راه‌اندازی دوباره بارگذاری شد."
+                    },
+                    onFailure = {
+                        restored.close()
+                        statusMessage = "مدل ذخیره‌شده موجود است، اما بارگذاری آن ناموفق بود: " + (it.message ?: "خطای runtime")
+                    }
+                )
+            } finally { onBusyChanged(false) }
+        }
         while (true) {
             delay(1200)
             refresh++

@@ -109,13 +109,22 @@ private fun JarvisScreen() {
     DisposableEffect(activeLocalEngine) { onDispose { activeLocalEngine?.close() } }
     fun speakIfReady(message: String) {
         if (!ttsReady) { voiceStatus = "موتور تبدیل متن به گفتار آماده نیست."; return }
-        val isPersian = message.any { it in '\u0600'..'\u06FF' }
+        val isPersian = when (outputLanguage) {
+            "fa" -> true
+            "en" -> false
+            else -> message.any { it in '\u0600'..'\u06FF' }
+        }
         val locale = if (isPersian) Locale("fa", "IR") else Locale.US
         if (tts.isLanguageAvailable(locale) < TextToSpeech.LANG_AVAILABLE) {
             voiceStatus = if (isPersian) "صدای فارسی روی دستگاه نصب نیست." else "صدای انگلیسی روی دستگاه نصب نیست."
             return
         }
-        tts.setLanguage(locale)
+        val selectedVoice = tts.voices.orEmpty().firstOrNull { it.name == preferredVoiceName && it.locale.language == locale.language }
+            ?: tts.voices.orEmpty().firstOrNull { it.name.contains("female", ignoreCase = true) && it.locale.language == locale.language }
+            ?: tts.voices.orEmpty().firstOrNull { it.locale.language == locale.language }
+        if (selectedVoice != null) tts.voice = selectedVoice else tts.setLanguage(locale)
+        tts.setSpeechRate(preferences.speechRate)
+        tts.setPitch(preferences.speechPitch)
         val result = tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "jarvis-response")
         voiceStatus = if (result == TextToSpeech.SUCCESS) "پاسخ صوتی در حال پخش است." else "پخش پاسخ صوتی ناموفق بود."
     }
@@ -278,6 +287,10 @@ private fun startSpeechInput(context: android.content.Context, languageTag: Stri
         putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+            putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, arrayListOf("fa-IR", "en-US"))
+        }
         putExtra(RecognizerIntent.EXTRA_PROMPT, if (languageTag == "fa-IR") "فرمانت را بگو" else "Speak your command")
     }
     try {

@@ -49,6 +49,7 @@ import com.jarvis.assistant.memory.CloudMemoryClient
 import com.jarvis.assistant.memory.MemoryRepository
 import com.jarvis.assistant.memory.MemorySyncCoordinator
 import com.jarvis.assistant.memory.MemorySyncScheduler
+import com.jarvis.assistant.memory.MemoryReviewPanel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -418,6 +419,7 @@ private fun JarvisScreen(
                 }
             }) { Text("همگام‌سازی") }
         }
+        MemoryReviewPanel(memoryRepository)
         if (showProviderSettings) {
             Text("ترتیب APIها همان ترتیب تلاش است؛ ابتدا شماره ۱ و سپس ۲، ۳ و ... .")
             providerRevision.let { Text("ارائه‌دهنده‌های ذخیره‌شده: ${providerStore.getAll().size}") }

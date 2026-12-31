@@ -45,9 +45,11 @@ class WakeWordService : Service(), RecognitionListener {
         }
         commandLanguage = intent?.getStringExtra(EXTRA_COMMAND_LANGUAGE) ?: commandLanguage
         stopped = false
+        isRunning = true
         startForegroundCompat()
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             updateNotification("سرویس تشخیص گفتار روی این دستگاه نصب یا فعال نیست.")
+            isRunning = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -193,6 +195,7 @@ class WakeWordService : Service(), RecognitionListener {
 
     private fun stopListening() {
         stopped = true
+        isRunning = false
         handler.removeCallbacksAndMessages(null)
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
@@ -208,6 +211,9 @@ class WakeWordService : Service(), RecognitionListener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        @Volatile var isRunning: Boolean = false
+            private set
+
         const val ACTION_STOP = "com.jarvis.assistant.action.STOP_WAKE_LISTENING"
         const val EXTRA_COMMAND_LANGUAGE = "command_language"
         private const val CHANNEL_ID = "jarvis_wake_listener"

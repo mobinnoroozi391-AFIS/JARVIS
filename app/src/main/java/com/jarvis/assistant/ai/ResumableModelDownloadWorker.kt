@@ -39,8 +39,8 @@ class ResumableModelDownloadWorker(appContext: Context, params: WorkerParameters
             }
             var offset = if (partFile.exists()) partFile.length() else 0L
             connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 30_000
-                readTimeout = 45_000
+                connectTimeout = 120_000
+                readTimeout = 120_000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "JARVIS-Android/1.0")
                 if (offset > 0) setRequestProperty("Range", "bytes=$offset-")
@@ -116,7 +116,20 @@ class ResumableModelDownloadWorker(appContext: Context, params: WorkerParameters
                 return Result.success()
             }
             val reason = e.javaClass.simpleName + ": " + (e.message ?: "خطای ناشناخته")
-            prefs.edit().putString("$key.state", "FAILED").putString("$key.error", reason).putLong("$key.bytes", if (partFile.exists()) partFile.length() else 0L).apply()
+            val received = if (partFile.exists()) partFile.length() else 0L
+            // Network timeouts and transient I/O failures must be retried. Keep
+            // the partial file so the next attempt can resume with HTTP Range.
+            val transientNetworkError = e is java.net.SocketTimeoutException ||
+                e is java.net.UnknownHostException || e is java.net.ConnectException ||
+                e is java.io.InterruptedIOException || e is java.io.IOException
+            if (transientNetworkError && runAttemptCount < 5) {
+                prefs.edit().putString("$key.state", "QUEUED")
+                    .putString("$key.error", reason)
+                    .putLong("$key.bytes", received).apply()
+                return Result.retry()
+            }
+            prefs.edit().putString("$key.state", "FAILED").putString("$key.error", reason)
+                .putLong("$key.bytes", received).apply()
             return Result.failure(androidx.work.workDataOf("error" to reason))
         } finally {
             connection?.disconnect()

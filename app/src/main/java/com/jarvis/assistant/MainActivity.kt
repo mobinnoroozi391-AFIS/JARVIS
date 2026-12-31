@@ -377,6 +377,7 @@ private fun JarvisScreen() {
             Text("در این نسخه، APIهای سازگار با OpenAI Chat Completions پشتیبانی می‌شوند. کلیدها با حافظه ابری همگام نمی‌شوند.")
         }
         }
+        }
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)

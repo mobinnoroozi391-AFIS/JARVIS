@@ -45,6 +45,7 @@ import com.jarvis.assistant.ai.LocalModelCatalog
 import com.jarvis.assistant.ai.LocalModelManager
 import com.jarvis.assistant.ai.ModelDownloadState
 import com.jarvis.assistant.ai.LocalModelAdapter
+import com.jarvis.assistant.ai.LocalModelSession
 import com.jarvis.assistant.memory.JarvisMemory
 import com.jarvis.assistant.memory.CloudMemoryClient
 import com.jarvis.assistant.memory.MemoryRepository

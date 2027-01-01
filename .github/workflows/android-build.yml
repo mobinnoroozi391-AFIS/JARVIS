@@ -2,7 +2,7 @@ name: Android build
 
 on:
   push:
-    branches: [ "main", "feature/shared-memory-sync" ]
+    branches: [ "main", "feature/shared-memory-sync", "rewrite/stability-core" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:

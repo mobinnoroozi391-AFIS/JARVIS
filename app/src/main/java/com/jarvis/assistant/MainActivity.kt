@@ -652,7 +652,6 @@ private fun LocalModelsPanel(
                                         }
                                     )
                                 } catch (e: Throwable) {
-                                    candidateCloseSafely(session, e)
                                     statusMessage = "خطای بارگذاری یا اتصال مدل: ${e.message ?: e.javaClass.simpleName}"
                                 } finally {
                                     onBusyChanged(false)

@@ -32,7 +32,7 @@ class AiRouterTest {
         val router = AiRouter(providers) { null }
         val result = router.answer("سلام")
         assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("هیچ مدل محلی فعالی"))
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("مدل دانلود شده است"))
         verifyNoInteractions(providers)
     }
 

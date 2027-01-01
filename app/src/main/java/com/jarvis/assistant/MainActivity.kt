@@ -111,49 +111,9 @@ private fun JarvisScreen(
     val syncCoordinator = remember(appContext) { MemorySyncCoordinator(appContext, memoryRepository, cloudMemory) }
     val localModelManager = remember(appContext) { LocalModelManager(appContext) }
     var activeLocalEngine by remember { mutableStateOf<LocalModelAdapter?>(null) }
-    val aiRouter = remember(providerStore, localModelManager, appContext) {
-        AiRouter(providerStore) {
-            activeLocalEngine?.takeIf { it.isReady } ?: run {
-                // Restore the previously selected model first. If no selection was
-                // saved (for example after an older app version), automatically
-                // try any fully downloaded catalog model instead of silently
-                // disabling local fallback.
-                val selectedId = localModelManager.activeModelId()
-                val candidates = buildList {
-                    LocalModelCatalog.find(selectedId.orEmpty())
-                        ?.takeIf { localModelManager.isDownloaded(it) }
-                        ?.let { add(it) }
-                    LocalModelCatalog.models
-                        .filter { it.id != selectedId && localModelManager.isDownloaded(it) }
-                        .forEach { add(it) }
-                }
-                var lastFailure: String? = null
-                var restoredEngine: LocalModelAdapter? = null
-                for (spec in candidates) {
-                    val candidate = try {
-                        LocalModelAdapter(appContext, spec, localModelManager.modelFile(spec))
-                    } catch (e: Exception) {
-                        lastFailure = "${spec.name}: ${e.message ?: e.javaClass.simpleName}"
-                        continue
-                    }
-                    val loaded = try { candidate.load() } catch (e: Exception) { Result.failure(e) }
-                    if (loaded.isSuccess && candidate.isReady) {
-                        restoredEngine = candidate
-                        break
-                    }
-                    lastFailure = "${spec.name}: ${loaded.exceptionOrNull()?.message ?: "runtime did not become ready"}"
-                    candidate.close()
-                }
-                if (restoredEngine != null) {
-                    activeLocalEngine = restoredEngine
-                    restoredEngine
-                } else if (candidates.isEmpty()) {
-                    throw IllegalStateException("No complete local model is available. Download a model in Local Models, then load it once.")
-                } else {
-                    throw IllegalStateException("Downloaded local models could not be loaded. " + (lastFailure ?: "Unknown LiteRT-LM error"))
-                }
-            }
-        }
+    // The router never loads native models. Model loading is explicit in Local Models only.
+    val aiRouter = remember(providerStore) {
+        AiRouter(providerStore) { activeLocalEngine?.takeIf { it.isReady } }
     }
     val androidTools = remember(appContext) { AndroidToolExecutor(appContext) }
     val orchestrator = remember(aiRouter, memoryRepository, androidTools) { AssistantOrchestrator(aiRouter, memoryRepository, androidTools) }
@@ -603,25 +563,9 @@ private fun LocalModelsPanel(
     var refresh by remember { mutableIntStateOf(0) }
     var statusMessage by remember { mutableStateOf("مدل محلی بارگذاری نشده است.") }
 
+    // Never initialize a native LLM as a side effect of opening the screen.
+    // Refresh download progress only; loading requires an explicit user tap.
     LaunchedEffect(Unit) {
-        val savedId = manager.activeModelId()
-        val savedSpec = LocalModelCatalog.find(savedId.orEmpty())
-        if (savedSpec != null && manager.isDownloaded(savedSpec)) {
-            onBusyChanged(true)
-            try {
-                val restored = LocalModelAdapter(context, savedSpec, manager.modelFile(savedSpec))
-                restored.load().fold(
-                    onSuccess = {
-                        onEngineChanged(restored)
-                        statusMessage = "مدل قبلی " + savedSpec.name + " پس از راه‌اندازی دوباره بارگذاری شد."
-                    },
-                    onFailure = {
-                        restored.close()
-                        statusMessage = "مدل ذخیره‌شده موجود است، اما بارگذاری آن ناموفق بود: " + (it.message ?: "خطای runtime")
-                    }
-                )
-            } finally { onBusyChanged(false) }
-        }
         while (true) {
             delay(1200)
             refresh++
@@ -684,7 +628,6 @@ private fun LocalModelsPanel(
                                 onBusyChanged(true)
                                 try {
                                     statusMessage = "در حال بارگذاری ${spec.name}؛ ممکن است چند ثانیه طول بکشد..."
-                                    activeEngine?.close()
                                     onEngineChanged(null)
                                     val candidate = LocalModelAdapter(context, spec, manager.modelFile(spec))
                                     val result = candidate.load()
@@ -708,7 +651,6 @@ private fun LocalModelsPanel(
                         }) { Text(if (activeEngine?.id == "local:${spec.id}") "در حال استفاده" else "بارگذاری") }
                         Button(onClick = {
                             if (activeEngine?.id == "local:${spec.id}") {
-                                activeEngine.close()
                                 onEngineChanged(null)
                                 statusMessage = "مدل از حافظه خارج شد."
                             }

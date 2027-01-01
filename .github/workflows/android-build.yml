@@ -33,6 +33,9 @@ jobs:
           base64 --decode signing/jarvis-release.jks.base64 > app/jarvis-release.jks
           test -s app/jarvis-release.jks
 
+      - name: Run JVM unit tests
+        run: gradle testReleaseUnitTest --stacktrace
+
       - name: Build signed release APK
         run: gradle assembleRelease --stacktrace
 

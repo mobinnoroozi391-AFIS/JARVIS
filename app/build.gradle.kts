@@ -8,17 +8,24 @@ plugins {
 android {
     namespace = "com.jarvis.assistant"
     compileSdk = 35
-
     defaultConfig {
         applicationId = "com.jarvis.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.8.0"
+        versionCode = 18
+        versionName = "0.9.9"
     }
-
+    signingConfigs {
+        create("jarvisRelease") {
+            storeFile = file("jarvis-release.jks")
+            storePassword = "JarvisPublicSigning-2026!"
+            keyAlias = "jarvis-release"
+            keyPassword = "JarvisPublicSigning-2026!"
+        }
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("jarvisRelease")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -27,48 +34,41 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
 }
-
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
-
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
     implementation("androidx.activity:activity-compose:1.10.1")
-    // On-device LLM runtime: Kotlin API, CPU/GPU backends, no cloud dependency.
     implementation(project(":local-llm")) {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
         exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-android")
     }
-    // Keep Kotlin 2.4 / coroutines 1.11 runtime-only so Room's KAPT processor sees
-    // the app's Kotlin 2.3-compatible compile classpath.
-    runtimeOnly("org.jetbrains.kotlin:kotlin-stdlib:2.4.0")
-    runtimeOnly("org.jetbrains.kotlin:kotlin-reflect:2.4.0")
-    runtimeOnly("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.room:room-ktx:2.8.5")
     kapt("androidx.room:room-compiler:2.8.5")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.mockito:mockito-core:5.20.0")
 }
-
 configurations.matching { it.name.endsWith("CompileClasspath") }.configureEach {
     resolutionStrategy.force(
         "org.jetbrains.kotlin:kotlin-stdlib:2.3.0",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0"
+        "org.jetbrains.kotlin:kotlin-reflect:2.3.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
     )
 }
-
 kapt { correctErrorTypes = true }

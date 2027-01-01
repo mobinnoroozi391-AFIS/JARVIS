@@ -1,60 +1,52 @@
 # JARVIS
 
-## Version 0.8.0 — foreground Hey JARVIS listener
+## Version 0.9.0 — shared local-first memory
 
-- User-started foreground microphone service keeps a visible ongoing notification while listening.
-- Listens for the English wake phrase `Hey JARVIS`, then captures one command in the configured Persian or English language and hands it to the assistant.
-- The service can be stopped from the app or its notification.
-- This uses Android's installed speech-recognition provider in a restart loop; it is not a dedicated low-power offline wake-word model. Recognition availability, latency, network use, battery consumption, and behavior under vendor battery restrictions vary by device. Android may stop microphone services in some situations; this cannot be guaranteed to listen through reboot, force-stop, or system restrictions.
+### Shared memory behavior
+- Each device writes memories to its local Room database first; memory capture does not require internet.
+- After devices are paired, WorkManager schedules one-time and periodic synchronization when Android reports a connected network. Periodic work is subject to Android's scheduling and battery policies (minimum interval 15 minutes), so it is automatic but not instantaneous.
+- The same account's paired phones and tablets upload pending records and download remote records.
+- Records preserve a stable ID, category, created/updated/event timestamps, source device ID and label, optional location label, importance, deletion marker, and sync state.
+- Daily review presents up to 10 short-term memories recorded on the device's local calendar day. The user chooses which ones to promote to long-term memory; promoted records enter the cloud sync queue.
+- Synced short-term records older than 14 days are pruned locally by the background worker. Long-term and operational memories remain until deleted.
+- Tombstones propagate deletions. Local pending changes are not overwritten by an older remote version.
+- API keys and cloud pairing credentials are stored locally and are not included in memory payloads.
 
-Android personal assistant foundation built with Kotlin and Jetpack Compose.
+### Cloudflare resources
+- D1 database: `jarvis-memory` (EU jurisdiction).
+- Worker script: `jarvis-memory-api`.
+- Worker bindings: D1 binding `DB`, plain-text `ACCOUNT_ID=primary`, and secret bindings `AUTH_SECRET` and `PAIRING_CODE`.
+- The D1 provenance migration is in `cloud/migrations/0002_memory_provenance.sql`. It was applied to the connected D1 database on 2026-12-31.
+- Worker source is in `cloud/worker.js`; base schema is in `cloud/schema.sql`.
+- The Worker requires a reachable HTTPS URL. The Cloudflare account does not yet have a workers.dev subdomain enabled; enable it once in Cloudflare Dashboard → Workers & Pages before entering the Worker URL in the app. No URL is hard-coded into the APK.
 
-## Version 0.4.0 — indexed memory and cloud sync foundation
+### Android build
+- Room database schema version 2 migrates existing local records without wiping them.
+- WorkManager uses a connected-network constraint and exponential retry.
+- Build: `gradle assembleDebug`.
+- This feature still requires end-to-end testing on both the Samsung phone and Redmi tablet, including device pairing, background sync, and offline/online transitions.
 
-- Fast-first execution: known local Android app launches are attempted before any AI network request.
-- Provider-neutral AI contracts and ordered OpenAI-compatible API failover.
-- Device diagnostics and conservative model-tier recommendations.
-- Indexed Room/SQLite memory database with short-term, long-term, and operational categories.
-- Offline-first memory repository and bounded upload queue.
-- HTTPS-only cloud memory transport with device pairing, bearer-token storage, and bounded request timeouts.
-- Bidirectional sync coordinator with paged download cursor and local merge.
-- Cloudflare D1 schema and Worker API source under `cloud/`.
+## Existing assistant capabilities
+- Ordered OpenAI-compatible cloud provider failover followed by the selected local model.
+- Device capability detection and conservative model recommendations.
+- Model download and local model lifecycle UI.
+- User-started foreground `Hey JARVIS` listener using Android's installed speech-recognition provider. This is not a dedicated low-power offline wake-word model; recognition, battery use, and continued operation vary by device and Android restrictions.
+- Persian and English voice input/output paths.
 
-## Architecture status
+## Security and limitations
+1. Keep `AUTH_SECRET` and `PAIRING_CODE` as Cloudflare Worker secrets; never put them in source control or the APK.
+2. Memory text is currently stored as readable text in the local Room database and D1. HTTPS and device tokens protect transport and access, but end-to-end encryption at rest is not implemented yet; do not save highly sensitive secrets as memories.
+2. Pair only devices that should share the same memory account.
+3. Location is optional and is not inferred from a device label. It is only stored when a trusted location source explicitly supplies it.
+4. WorkManager and Android battery management do not guarantee immediate sync; queued records remain local and retry when eligible.
+5. Do not use D1 for large files, photos, or audio; it stores compact structured memory records.
 
-| Component | Status |
-|---|---|
-| Fast local app-launch path | Implemented (limited supported apps) |
-| API provider chain | Implemented for OpenAI-compatible chat-completions endpoints |
-| Provider configuration UI | Basic single-provider form |
-| Device capability detection | Implemented |
-| Indexed local memory database | Implemented in source; Room/KAPT build not yet verified |
-| Cloud D1 database | Created in Cloudflare account; schema applied |
-| Cloud memory Worker | Source committed; deployment not yet confirmed |
-| Device pairing and cloud sync | Android client/coordinator implemented; end-to-end test pending |
-| Downloadable on-device model runtime | Not yet integrated |
-| Model download, integrity verification and lifecycle | Not yet implemented |
-| Remote device command transport | Not yet implemented |
-| General-purpose Android action tools | Not yet implemented |
-| Hey JARVIS foreground wake listener | Implemented as a user-started service using Android speech recognition; device validation and dedicated offline wake-word model pending |
 
-## Memory design
+### Memory payload encryption (v1) — security limitation
 
-- Local SQLite is the primary offline store; cloud is a synchronization replica.
-- Records have stable IDs, category, timestamps, version, deletion marker, and sync state.
-- Uploads are bounded to 100 records per batch; API provider keys are excluded from memory payloads.
-- Cloud requests require HTTPS and device bearer authentication.
-- The Worker source expects D1 binding `DB` and secrets `PAIRING_CODE` and `AUTH_SECRET`. Do not put either secret in source control or the APK.
-
-## Performance and security principles
-
-1. Execute deterministic local actions before invoking an LLM.
-2. Never make network calls on the Android main thread.
-3. Use bounded provider timeouts and ordered failover.
-4. Keep AI providers replaceable; memory and device tools must not depend on a particular model.
-5. Pair devices before cloud access; keep API keys local and never sync them.
-6. Do not enable remote device control without scoped authorization and execution receipts.
-
-## Build
-
-GitHub Actions installs JDK 17 and Gradle 8.11.1, then runs `gradle assembleDebug`. A successful workflow uploads `app-debug.apk` as the `jarvis-debug-apk` artifact.
+- Memory text and location labels are encrypted on Android with AES-256-GCM before upload. Record IDs, kinds, timestamps, device provenance, importance and deletion state remain visible to the Worker.
+- The AES key is derived on-device with PBKDF2-HMAC-SHA256 (210,000 iterations) from the pairing code. However, that same pairing code is sent to the Worker during device pairing and is also configured as a Worker secret. A Worker operator with access to that secret can therefore derive the payload key.
+- **This implementation is client-side payload encryption, not true end-to-end encryption against the Cloudflare Worker/operator.** Do not describe it as E2EE and do not store highly sensitive secrets in shared memory.
+- The derived key is stored in Android Keystore-backed encrypted preferences. Room's local memory table remains plaintext in app-private storage.
+- Existing cloud rows created before payload encryption may remain plaintext until they are updated by a device.
+- A proper E2EE upgrade requires a separate high-entropy memory secret that is never sent to the Worker, plus a safe key-sharing and migration flow for already-paired devices. That migration is not implemented in this version.

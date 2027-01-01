@@ -26,9 +26,10 @@ class CloudMemoryClient(context: Context) {
     fun configure(workerBaseUrl: String, pairingCode: String) {
         val base = workerBaseUrl.trim().trimEnd('/')
         require(base.startsWith("https://")) { "HTTPS required" }
-        require(pairingCode.length >= 16) { "Pairing code must contain at least 16 characters" }
+        require(pairingCode.trim().length >= 32) { "Pairing code must contain at least 32 characters" }
         prefs.putString("base_url", base)
         prefs.putString("pairing_code", pairingCode.trim())
+        prefs.putString("memory_e2ee_key", MemoryPayloadCrypto.deriveKey(pairingCode.trim()))
     }
 
     fun isPaired(): Boolean = !prefs.getString("token").isNullOrBlank()
@@ -37,11 +38,11 @@ class CloudMemoryClient(context: Context) {
         prefs.remove("token"); prefs.remove("device_id"); prefs.remove("pairing_code")
     }
 
-    suspend fun pair(deviceLabel: String): Result<PairingResult> = withContext(Dispatchers.IO) {
+    suspend fun pair(deviceLabel: String, stableDeviceId: String? = null): Result<PairingResult> = withContext(Dispatchers.IO) {
         runCatching {
             val base = requireNotNull(prefs.getString("base_url")) { "Worker URL not configured" }
             val code = requireNotNull(prefs.getString("pairing_code")) { "Pairing code not configured" }
-            val deviceId = prefs.getString("device_id") ?: java.util.UUID.randomUUID().toString()
+            val deviceId = stableDeviceId ?: prefs.getString("device_id") ?: java.util.UUID.randomUUID().toString()
             val response = request("$base/v1/pair", "POST",
                 JSONObject().put("pairingCode", code).put("deviceId", deviceId).put("label", deviceLabel).toString(), null)
             val result = PairingResult(response.getString("deviceId"), response.getString("token"), response.getLong("expiresAt"))
@@ -60,9 +61,12 @@ class CloudMemoryClient(context: Context) {
             val array = JSONArray()
             items.forEach { item ->
                 val value = JSONObject()
-                    .put("id", item.id).put("kind", item.kind).put("text", item.text)
+                    .put("id", item.id).put("kind", item.kind).put("text", MemoryPayloadCrypto.encrypt(item.text, requireNotNull(prefs.getString("memory_e2ee_key")) { "E2EE key missing; pair this device again" }))
                     .put("createdAt", item.createdAt).put("updatedAt", item.updatedAt)
+                    .put("sourceDeviceLabel", item.sourceDeviceLabel).put("importance", item.importance)
                 if (item.deletedAt != null) value.put("deletedAt", item.deletedAt)
+                if (item.eventAt != null) value.put("eventAt", item.eventAt)
+                if (item.locationLabel != null) value.put("locationLabel", MemoryPayloadCrypto.encrypt(item.locationLabel, requireNotNull(prefs.getString("memory_e2ee_key")) { "E2EE key missing; pair this device again" }))
                 array.put(value)
             }
             request("$base/v1/memories", "POST", JSONObject().put("items", array).toString(), token).optInt("accepted")
@@ -79,9 +83,14 @@ class CloudMemoryClient(context: Context) {
             val items = (0 until array.length()).map { index ->
                 val item = array.getJSONObject(index)
                 StoredMemory(
-                    id = item.getString("id"), kind = item.getString("kind"), text = item.getString("text"),
+                    id = item.getString("id"), kind = item.getString("kind"), text = MemoryPayloadCrypto.decrypt(item.getString("text"), requireNotNull(prefs.getString("memory_e2ee_key")) { "E2EE key missing; pair this device again" }),
                     createdAt = item.getLong("createdAt"), updatedAt = item.getLong("updatedAt"),
-                    syncState = 0, deletedAt = if (item.isNull("deletedAt")) null else item.getLong("deletedAt")
+                    syncState = 0, deletedAt = if (item.isNull("deletedAt")) null else item.getLong("deletedAt"),
+                    sourceDeviceId = item.optString("sourceDeviceId", ""),
+                    sourceDeviceLabel = item.optString("sourceDeviceLabel", "Unknown device"),
+                    eventAt = if (item.isNull("eventAt")) null else item.optLong("eventAt"),
+                    locationLabel = if (item.isNull("locationLabel")) null else MemoryPayloadCrypto.decrypt(item.optString("locationLabel"), requireNotNull(prefs.getString("memory_e2ee_key")) { "E2EE key missing; pair this device again" }),
+                    importance = item.optInt("importance", 0)
                 )
             }
             MemoryPage(items, response.optString("nextCursor", cursor))

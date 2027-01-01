@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.util.Log
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
@@ -44,13 +45,19 @@ import com.jarvis.assistant.ai.LocalModelCatalog
 import com.jarvis.assistant.ai.LocalModelManager
 import com.jarvis.assistant.ai.ModelDownloadState
 import com.jarvis.assistant.ai.LocalModelAdapter
+import com.jarvis.assistant.ai.LocalModelSession
 import com.jarvis.assistant.memory.JarvisMemory
 import com.jarvis.assistant.memory.CloudMemoryClient
 import com.jarvis.assistant.memory.MemoryRepository
 import com.jarvis.assistant.memory.MemorySyncCoordinator
+import com.jarvis.assistant.memory.MemorySyncScheduler
+import com.jarvis.assistant.memory.MemoryReviewPanel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import java.util.Locale
+
+private data class JarvisChatMessage(val fromUser: Boolean, val text: String)
 
 class MainActivity : ComponentActivity() {
     private val incomingVoiceCommand = mutableStateOf<String?>(null)
@@ -97,7 +104,6 @@ private fun JarvisScreen(
 ) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
-    val fastRouter = remember(appContext) { LocalCommandRouter(appContext) }
     val providerStore = remember(appContext) { ApiProviderStore(appContext) }
     val preferences = remember(appContext) { JarvisPreferences(appContext) }
     val memory = remember(appContext) { JarvisMemory(appContext) }
@@ -105,12 +111,18 @@ private fun JarvisScreen(
     val memoryRepository = remember(appContext) { MemoryRepository(appContext) }
     val syncCoordinator = remember(appContext) { MemorySyncCoordinator(appContext, memoryRepository, cloudMemory) }
     val localModelManager = remember(appContext) { LocalModelManager(appContext) }
+    val localModelSession = remember(appContext) { LocalModelSession() }
     var activeLocalEngine by remember { mutableStateOf<LocalModelAdapter?>(null) }
-    val aiRouter = remember(providerStore) { AiRouter(providerStore) { activeLocalEngine?.let { listOf(it) } ?: emptyList() } }
-    val orchestrator = remember(aiRouter, memoryRepository) { AssistantOrchestrator(aiRouter, memoryRepository) }
+    // Router and UI share one stable session holder; neither depends on a captured Compose local.
+    val aiRouter = remember(providerStore, localModelSession) {
+        AiRouter(providerStore) { localModelSession.activeEngine() }
+    }
+    val androidTools = remember(appContext) { AndroidToolExecutor(appContext) }
+    val orchestrator = remember(aiRouter, memoryRepository, androidTools) { AssistantOrchestrator(aiRouter, memoryRepository, androidTools) }
     val device = remember(appContext) { DeviceProfile.detect(appContext) }
 
     var command by remember { mutableStateOf("") }
+    val chatMessages = remember { mutableStateListOf<JarvisChatMessage>() }
     var response by remember { mutableStateOf("سلام. من JARVIS هستم. فرمانت را بنویس یا بگو.") }
     var busy by remember { mutableStateOf(false) }
     var memoryReady by remember { mutableStateOf(false) }
@@ -136,6 +148,7 @@ private fun JarvisScreen(
 
     LaunchedEffect(memory, memoryRepository) {
         memoryRepository.importLegacy(memory.read())
+        MemorySyncScheduler.schedule(appContext)
         memoryReady = true
     }
 
@@ -144,6 +157,7 @@ private fun JarvisScreen(
     }
     LaunchedEffect(ttsReady) {
         if (ttsReady) {
+            preferences.speechRate = 1.75f
             val voices = tts.voices.orEmpty()
             val chosen = voices.firstOrNull { it.name == preferences.preferredVoiceName }
                 ?: voices.firstOrNull { it.name.contains("female", ignoreCase = true) && it.locale.language == "fa" }
@@ -198,32 +212,39 @@ private fun JarvisScreen(
         if (!assistantEnabled) { response = "JARVIS غیرفعال است. ابتدا آن را فعال کن."; return }
         if (text.isBlank() || busy) return
         if (!memoryReady) { response = "در حال آماده‌سازی حافظه..."; return }
-        // Fast path first: deterministic local Android actions never wait for an AI network call.
-        val local = fastRouter.execute(text)
-        if (local.handled) {
-            response = local.message
-            speakIfReady(local.message)
-            return
-        }
         busy = true
+        chatMessages.add(JarvisChatMessage(true, text))
+        command = ""
         response = "در حال بررسی درخواست با هوش مصنوعی..."
         scope.launch {
             try {
                 val outcome = orchestrator.answerUnknownCommand(text)
-                response = when (outcome) {
-                    is com.jarvis.assistant.ai.AssistantOutcome.Answer ->
-                        "${outcome.text}\n\nمنبع پاسخ: ${outcome.source}"
+                val assistantText = when (outcome) {
+                    is com.jarvis.assistant.ai.AssistantOutcome.Answer -> outcome.text
                     is com.jarvis.assistant.ai.AssistantOutcome.Failed ->
                         "در حال حاضر مغز هوش مصنوعی در دسترس نیست: ${outcome.reason}\n" +
                             "برای استفاده از API، مشخصات ارائه‌دهنده را از تنظیمات اضافه کن."
                 }
-                speakIfReady(when (outcome) {
-                    is com.jarvis.assistant.ai.AssistantOutcome.Answer -> outcome.text
-                    is com.jarvis.assistant.ai.AssistantOutcome.Failed -> response
-                })
-            } catch (e: Exception) {
-                response = "خطای اجرای درخواست: ${e.message ?: "خطای نامشخص"}"
-                speakIfReady(response)
+                response = when (outcome) {
+                    is com.jarvis.assistant.ai.AssistantOutcome.Answer ->
+                        "${outcome.text}\n\nمنبع پاسخ: ${outcome.source}"
+                    is com.jarvis.assistant.ai.AssistantOutcome.Failed -> assistantText
+                }
+                chatMessages.add(JarvisChatMessage(false, assistantText))
+                speakIfReady(assistantText)
+            } catch (cancelled: CancellationException) {
+                // A cancelled UI coroutine must not be reported as an AI failure.
+                throw cancelled
+            } catch (failure: Throwable) {
+                // Keep unexpected runtime/linkage failures from escaping the
+                // Compose event coroutine and crashing the activity when they
+                // are recoverable at the Kotlin layer. Native process aborts
+                // still require device logcat to diagnose.
+                Log.e("JARVIS_CHAT", "Message execution failed", failure)
+                val detail = failure.message?.take(240) ?: failure.javaClass.simpleName
+                response = "اجرای پیام با خطا روبه‌رو شد: $detail"
+                runCatching { chatMessages.add(JarvisChatMessage(false, response)) }
+                runCatching { speakIfReady(response) }
             } finally {
                 busy = false
             }
@@ -340,7 +361,9 @@ private fun JarvisScreen(
             manager = localModelManager,
             profile = device,
             activeEngine = activeLocalEngine,
+            session = localModelSession,
             onEngineChanged = { engine ->
+                localModelSession.activate(engine)
                 activeLocalEngine = engine
                 localModelManager.setActiveModel(engine?.id?.removePrefix("local:"))
             },
@@ -354,6 +377,23 @@ private fun JarvisScreen(
         ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("گفت‌وگو با JARVIS", style = MaterialTheme.typography.titleLarge)
+        if (chatMessages.isEmpty()) {
+            Text("پیام‌ها و پاسخ‌های JARVIS اینجا نمایش داده می‌شوند.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+        } else {
+            chatMessages.forEach { message ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (message.fromUser) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(if (message.fromUser) "تو" else "JARVIS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                        Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        }
         OutlinedTextField(
             value = command, onValueChange = { command = it },
             modifier = Modifier.fillMaxWidth(), label = { Text("فرمانت را بنویس") },
@@ -387,6 +427,7 @@ private fun JarvisScreen(
             Text(if (showProviderSettings) "بستن تنظیمات API" else "مدیریت APIهای ابری")
         }
         Text("حافظه ابری: " + cloudStatus)
+        Text("پس از جفت‌سازی، همگام‌سازی دوطرفه در پس‌زمینه و هنگام اتصال اینترنت انجام می‌شود؛ اجرای دستی هم در دسترس است.", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(value = workerUrl, onValueChange = { workerUrl = it }, modifier = Modifier.fillMaxWidth(), label = { Text("آدرس Worker حافظه") }, singleLine = true)
         OutlinedTextField(value = pairingCode, onValueChange = { pairingCode = it }, modifier = Modifier.fillMaxWidth(), label = { Text("کد جفت‌سازی") }, singleLine = true)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -395,8 +436,11 @@ private fun JarvisScreen(
                     cloudMemory.configure(workerUrl, pairingCode)
                     busy = true
                     scope.launch {
-                        val result = cloudMemory.pair(device.manufacturer + " " + device.model)
-                        cloudStatus = result.fold({ "جفت‌سازی انجام شد." }, { "خطای جفت‌سازی: " + (it.message ?: "نامشخص") })
+                        val result = cloudMemory.pair(device.manufacturer + " " + device.model, memoryRepository.localDeviceId())
+                        cloudStatus = result.fold({
+                            MemorySyncScheduler.schedule(appContext)
+                            "جفت‌سازی انجام شد؛ همگام‌سازی خودکار هنگام اتصال اینترنت فعال شد."
+                        }, { "خطای جفت‌سازی: " + (it.message ?: "نامشخص") })
                         pairingCode = ""
                         busy = false
                     }
@@ -411,6 +455,7 @@ private fun JarvisScreen(
                 }
             }) { Text("همگام‌سازی") }
         }
+        MemoryReviewPanel(memoryRepository)
         if (showProviderSettings) {
             Text("ترتیب APIها همان ترتیب تلاش است؛ ابتدا شماره ۱ و سپس ۲، ۳ و ... .")
             providerRevision.let { Text("ارائه‌دهنده‌های ذخیره‌شده: ${providerStore.getAll().size}") }
@@ -514,6 +559,7 @@ private fun LocalModelsPanel(
     manager: LocalModelManager,
     profile: DeviceProfile,
     activeEngine: LocalModelAdapter?,
+    session: LocalModelSession,
     onEngineChanged: (LocalModelAdapter?) -> Unit,
     onBusyChanged: (Boolean) -> Unit,
     onMessage: (String) -> Unit
@@ -522,25 +568,9 @@ private fun LocalModelsPanel(
     var refresh by remember { mutableIntStateOf(0) }
     var statusMessage by remember { mutableStateOf("مدل محلی بارگذاری نشده است.") }
 
+    // Never initialize a native LLM as a side effect of opening the screen.
+    // Refresh download progress only; loading requires an explicit user tap.
     LaunchedEffect(Unit) {
-        val savedId = manager.activeModelId()
-        val savedSpec = LocalModelCatalog.find(savedId.orEmpty())
-        if (savedSpec != null && manager.isDownloaded(savedSpec) && profile.totalRamMb >= savedSpec.recommendedMinRamMb) {
-            onBusyChanged(true)
-            try {
-                val restored = LocalModelAdapter(context, savedSpec, manager.modelFile(savedSpec))
-                restored.load().fold(
-                    onSuccess = {
-                        onEngineChanged(restored)
-                        statusMessage = "مدل قبلی " + savedSpec.name + " پس از راه‌اندازی دوباره بارگذاری شد."
-                    },
-                    onFailure = {
-                        restored.close()
-                        statusMessage = "مدل ذخیره‌شده موجود است، اما بارگذاری آن ناموفق بود: " + (it.message ?: "خطای runtime")
-                    }
-                )
-            } finally { onBusyChanged(false) }
-        }
         while (true) {
             delay(1200)
             refresh++
@@ -551,7 +581,8 @@ private fun LocalModelsPanel(
         Text("مدل‌های هوش مصنوعی محلی", style = MaterialTheme.typography.titleLarge)
         Text("مدل‌ها فقط با انتخاب خودت دانلود می‌شوند. پس از دانلود، برای استفاده آفلاین آن‌ها را بارگذاری کن.")
         Text("پیشنهاد دستگاه: ${profile.recommendedTier()} · RAM آزاد فعلی: ${profile.availableRamMb / 1024} GB")
-        Text(if (activeEngine?.isReady == true) "مدل فعال: ${activeEngine.id.removePrefix("local:")}" else "مدل فعال: هیچ‌کدام")
+        val sessionEngine = session.activeEngine()
+        Text(if (sessionEngine?.isReady == true) "مدل فعال: ${sessionEngine.id.removePrefix("local:")}" else "مدل فعال: هیچ‌کدام")
         Text(statusMessage)
 
         LocalModelCatalog.models.forEach { spec ->
@@ -560,7 +591,7 @@ private fun LocalModelsPanel(
                 Text("${spec.name} · ${spec.tier}", style = MaterialTheme.typography.titleMedium)
                 Text("حجم تقریبی: ${spec.approximateDownloadMb} MB · RAM پیشنهادی: ${spec.recommendedMinRamMb / 1024} GB · مجوز: ${spec.license}")
                 Text(spec.description)
-                Text(if (profile.totalRamMb >= spec.recommendedMinRamMb) "سازگاری حافظه: مناسب بر اساس حداقل پیشنهادی" else "سازگاری حافظه: کمتر از حداقل پیشنهادی؛ دانلود ممکن است، اما بارگذاری غیرفعال است.")
+                Text(if (profile.totalRamMb >= spec.recommendedMinRamMb) "حافظه: در محدوده پیشنهادی" else "هشدار حافظه: کمتر از مقدار پیشنهادی است؛ بارگذاری همچنان فعال است و ممکن است ناموفق شود.")
                 Text("زبان‌های اعلام‌شده: فارسی و انگلیسی")
                 when (status.state) {
                     ModelDownloadState.NOT_DOWNLOADED -> Text("وضعیت: دانلود نشده")
@@ -573,37 +604,56 @@ private fun LocalModelsPanel(
                     ModelDownloadState.COMPLETE -> Text("وضعیت: دانلود شده · ${manager.modelFile(spec).length() / 1_000_000} MB")
                     ModelDownloadState.FAILED -> Text("وضعیت: ناموفق · ${status.message}")
                 }
+                if (status.downloadedBytes > 0L && status.state != ModelDownloadState.COMPLETE) {
+                    val totalText = if (status.totalBytes > 0L) " از ${status.totalBytes / 1_000_000} MB" else ""
+                    Text("دریافت‌شده: ${status.downloadedBytes / 1_000_000} MB$totalText")
+                    status.progress?.let { progress ->
+                        androidx.compose.material3.LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!manager.isDownloaded(spec)) {
-                        Button(enabled = status.state != ModelDownloadState.QUEUED && status.state != ModelDownloadState.DOWNLOADING,
-                            onClick = {
+                        when (status.state) {
+                            ModelDownloadState.DOWNLOADING, ModelDownloadState.QUEUED -> {
+                                Button(onClick = { manager.pause(spec); statusMessage = "درخواست توقف دانلود ثبت شد؛ بخش دریافت‌شده حفظ می‌شود."; refresh++ }) { Text("توقف موقت") }
+                                Button(onClick = { manager.cancel(spec); statusMessage = "دانلود لغو شد و فایل ناقص پاک شد."; refresh++ }) { Text("لغو") }
+                            }
+                            ModelDownloadState.PAUSED, ModelDownloadState.FAILED -> {
+                                Button(onClick = { manager.resume(spec); statusMessage = "ادامه دانلود از بخش ذخیره‌شده..."; refresh++ }) { Text("ادامه دانلود") }
+                                Button(onClick = { manager.cancel(spec); statusMessage = "دانلود لغو شد."; refresh++ }) { Text("لغو") }
+                            }
+                            else -> Button(onClick = {
                                 runCatching { manager.download(spec) }
-                                    .onSuccess { statusMessage = "دانلود ${spec.name} به سیستم دانلود اندروید سپرده شد."; refresh++ }
+                                    .onSuccess { statusMessage = "دانلود ${spec.name} شروع شد."; refresh++ }
                                     .onFailure { statusMessage = "شروع دانلود ناموفق بود: ${it.message}" }
-                            }) { Text(if (status.state == ModelDownloadState.FAILED) "تلاش دوباره" else "دانلود") }
+                            }) { Text("دانلود") }
+                        }
                     } else {
-                        Button(enabled = profile.totalRamMb >= spec.recommendedMinRamMb && activeEngine?.id != "local:${spec.id}", onClick = {
+                        Button(enabled = activeEngine?.id != "local:${spec.id}", onClick = {
                             scope.launch {
                                 onBusyChanged(true)
                                 try {
                                     statusMessage = "در حال بارگذاری ${spec.name}؛ ممکن است چند ثانیه طول بکشد..."
-                                    activeEngine?.close()
                                     onEngineChanged(null)
                                     val candidate = LocalModelAdapter(context, spec, manager.modelFile(spec))
                                     val result = candidate.load()
                                     result.fold(
                                         onSuccess = {
+                                            check(candidate.isReady) { "موتور بارگذاری موفق گزارش داد اما آماده نیست." }
                                             onEngineChanged(candidate)
-                                            statusMessage = "${spec.name} با موفقیت بارگذاری شد؛ اکنون می‌توانی آفلاین از آن استفاده کنی."
-                                            onMessage("مدل محلی ${spec.name} آماده استفاده است.")
+                                            check(session.activeEngine() === candidate && session.activeEngine()?.isReady == true) {
+                                                "مدل ساخته شد اما به نشست فعال JARVIS متصل نشد."
+                                            }
+                                            statusMessage = "${spec.name} بارگذاری و به چت متصل شد؛ اکنون می‌توانی آفلاین استفاده کنی."
+                                            onMessage("مدل محلی ${spec.name} فعال و به گفت‌وگو متصل شد.")
                                         },
                                         onFailure = {
                                             candidate.close()
                                             statusMessage = "بارگذاری مدل انجام نشد: ${it.message ?: "خطای runtime"}"
                                         }
                                     )
-                                } catch (e: Exception) {
-                                    statusMessage = "خطای بارگذاری مدل: ${e.message ?: "نامشخص"}"
+                                } catch (e: Throwable) {
+                                    statusMessage = "خطای بارگذاری یا اتصال مدل: ${e.message ?: e.javaClass.simpleName}"
                                 } finally {
                                     onBusyChanged(false)
                                 }
@@ -611,7 +661,6 @@ private fun LocalModelsPanel(
                         }) { Text(if (activeEngine?.id == "local:${spec.id}") "در حال استفاده" else "بارگذاری") }
                         Button(onClick = {
                             if (activeEngine?.id == "local:${spec.id}") {
-                                activeEngine.close()
                                 onEngineChanged(null)
                                 statusMessage = "مدل از حافظه خارج شد."
                             }
@@ -623,6 +672,6 @@ private fun LocalModelsPanel(
                 }
             }
         }
-        Text("نکته: حجم دانلود با مصرف RAM زمان اجرا یکی نیست. انتخاب مدل بزرگ‌تر از توان دستگاه می‌تواند باعث بسته‌شدن برنامه شود؛ به همین دلیل مدل‌ها خودکار بارگذاری نمی‌شوند.")
+        Text("نکته: محدودیت RAM فقط هشدار است و مانع تلاش برای بارگذاری نمی‌شود. اگر دستگاه حافظه کافی نداشته باشد، موتور مدل ممکن است بارگذاری را رد کند یا اندروید برنامه را ببندد.")
     }
 }

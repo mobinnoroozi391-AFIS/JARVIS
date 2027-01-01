@@ -1,35 +1,33 @@
 package com.jarvis.assistant.ai
 
-/**
- * Cloud-first routing: try every enabled API in explicit priority order, then
- * fall back to the one local model selected by the user in the UI.
- */
+import kotlinx.coroutines.CancellationException
+
+/** Local-only router. Cloud/API is intentionally not consulted. */
 class AiRouter(
-    private val providerStore: ApiProviderStore,
-    private val localEngines: () -> List<LocalModelEngine>
+    @Suppress("unused") private val providerStore: ApiProviderStore,
+    private val resolveLocalEngine: suspend () -> LocalModelEngine?
 ) {
     suspend fun answer(prompt: String): Result<AiReply> {
-        val failures = mutableListOf<String>()
-
-        providerStore.getAll().filter { it.enabled }.sortedBy { it.priority }.forEach { config ->
-            val result = OpenAiCompatibleEngine(config).generate(AiRequest(prompt))
-            if (result.isSuccess) return result
-            failures += "API " + config.displayName + ": " + (result.exceptionOrNull()?.message ?: "failed")
+        if (prompt.isBlank()) return Result.failure(IllegalArgumentException("درخواست خالی است."))
+        return try {
+            val engine = resolveLocalEngine()
+                ?: return Result.failure(IllegalStateException(
+                    "مدل دانلود شده است، اما موتور آن در نشست فعال JARVIS ثبت نشده است. از بخش مدل‌های محلی دوباره بارگذاری کن."
+                ))
+            if (!engine.isReady) {
+                return Result.failure(IllegalStateException("مدل محلی ثبت شده اما آماده پاسخ‌گویی نیست."))
+            }
+            engine.generate(AiRequest(prompt)).fold(
+                onSuccess = { reply ->
+                    if (reply.text.isBlank()) Result.failure(IllegalStateException("مدل پاسخ خالی برگرداند."))
+                    else Result.success(reply)
+                },
+                onFailure = { Result.failure(it) }
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            Result.failure(failure)
         }
-
-        // The UI exposes one active local model. Never silently choose another.
-        val selected = localEngines().firstOrNull { it.isReady }
-        if (selected != null) {
-            val result = selected.generate(AiRequest(prompt))
-            if (result.isSuccess) return result
-            failures += "Local " + selected.id + ": " + (result.exceptionOrNull()?.message ?: "failed")
-        } else {
-            failures += "No local model is selected and loaded."
-        }
-
-        return Result.failure(IllegalStateException(
-            if (failures.isEmpty()) "No cloud API is configured and no local model is ready."
-            else "All configured AI engines failed: " + failures.joinToString(" | ")
-        ))
     }
 }

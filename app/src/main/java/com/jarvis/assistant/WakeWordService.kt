@@ -133,17 +133,13 @@ class WakeWordService : Service(), RecognitionListener {
         }
 
         if (!listeningForCommand) {
-            val normalized = spoken.lowercase(Locale.US)
-                .replace(Regex("[^a-z0-9 ]"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            val wake = Regex("\\bhey\\s+jarvis\\b")
-            val match = wake.find(normalized)
+            val wake = Regex("(?i)\\bhey\\s+jarvis\\b")
+            val match = wake.find(spoken)
             if (match == null) {
                 scheduleRestart()
                 return
             }
-            val trailing = normalized.substring(match.range.last + 1).trim()
+            val trailing = spoken.substring(match.range.last + 1).trim()
             if (trailing.isNotBlank()) {
                 deliverCommand(trailing)
             } else {

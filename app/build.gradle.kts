@@ -12,8 +12,8 @@ android {
         applicationId = "com.jarvis.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.9.8"
+        versionCode = 18
+        versionName = "0.9.9"
     }
     signingConfigs {
         create("jarvisRelease") {
@@ -50,14 +50,11 @@ dependencies {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
         exclude(group = "org.jetbrains.kotlinx", module = "kotlinx-coroutines-android")
     }
-    runtimeOnly("org.jetbrains.kotlin:kotlin-stdlib:2.4.0")
-    runtimeOnly("org.jetbrains.kotlin:kotlin-reflect:2.4.0")
-    runtimeOnly("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.room:room-ktx:2.8.5")
@@ -67,8 +64,9 @@ dependencies {
 configurations.matching { it.name.endsWith("CompileClasspath") }.configureEach {
     resolutionStrategy.force(
         "org.jetbrains.kotlin:kotlin-stdlib:2.3.0",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0"
+        "org.jetbrains.kotlin:kotlin-reflect:2.3.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
     )
 }
 kapt { correctErrorTypes = true }

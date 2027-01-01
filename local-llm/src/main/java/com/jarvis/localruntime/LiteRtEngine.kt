@@ -1,6 +1,7 @@
 package com.jarvis.localruntime
 
 import android.content.Context
+import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
@@ -28,11 +29,7 @@ internal class LiteRtEngine(
         runCatching {
             require(modelFile.isFile && modelFile.length() > 0L) { "Model file is missing or empty." }
             closeResources()
-            // Do not initialize the GPU delegate on the chat path by default.
-            // GPU delegate initialization/inference can terminate the Android
-            // process on devices whose vendor drivers are incompatible; such
-            // native aborts cannot be caught by Kotlin try/catch. CPU is slower
-            // but avoids that unstable vendor-driver path.
+            // CPU avoids vendor GPU-driver paths that may terminate the process natively.
             engine = Engine(
                 EngineConfig(
                     modelPath = modelFile.absolutePath,

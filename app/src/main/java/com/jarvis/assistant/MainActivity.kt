@@ -110,10 +110,11 @@ private fun JarvisScreen(
     val memoryRepository = remember(appContext) { MemoryRepository(appContext) }
     val syncCoordinator = remember(appContext) { MemorySyncCoordinator(appContext, memoryRepository, cloudMemory) }
     val localModelManager = remember(appContext) { LocalModelManager(appContext) }
+    val localModelSession = remember(appContext) { LocalModelSession() }
     var activeLocalEngine by remember { mutableStateOf<LocalModelAdapter?>(null) }
-    // The router never loads native models. Model loading is explicit in Local Models only.
-    val aiRouter = remember(providerStore) {
-        AiRouter(providerStore) { activeLocalEngine?.takeIf { it.isReady } }
+    // Router and UI share one stable session holder; neither depends on a captured Compose local.
+    val aiRouter = remember(providerStore, localModelSession) {
+        AiRouter(providerStore) { localModelSession.activeEngine() }
     }
     val androidTools = remember(appContext) { AndroidToolExecutor(appContext) }
     val orchestrator = remember(aiRouter, memoryRepository, androidTools) { AssistantOrchestrator(aiRouter, memoryRepository, androidTools) }
@@ -359,7 +360,9 @@ private fun JarvisScreen(
             manager = localModelManager,
             profile = device,
             activeEngine = activeLocalEngine,
+            session = localModelSession,
             onEngineChanged = { engine ->
+                localModelSession.activate(engine)
                 activeLocalEngine = engine
                 localModelManager.setActiveModel(engine?.id?.removePrefix("local:"))
             },
@@ -555,6 +558,7 @@ private fun LocalModelsPanel(
     manager: LocalModelManager,
     profile: DeviceProfile,
     activeEngine: LocalModelAdapter?,
+    session: LocalModelSession,
     onEngineChanged: (LocalModelAdapter?) -> Unit,
     onBusyChanged: (Boolean) -> Unit,
     onMessage: (String) -> Unit
@@ -576,7 +580,8 @@ private fun LocalModelsPanel(
         Text("مدل‌های هوش مصنوعی محلی", style = MaterialTheme.typography.titleLarge)
         Text("مدل‌ها فقط با انتخاب خودت دانلود می‌شوند. پس از دانلود، برای استفاده آفلاین آن‌ها را بارگذاری کن.")
         Text("پیشنهاد دستگاه: ${profile.recommendedTier()} · RAM آزاد فعلی: ${profile.availableRamMb / 1024} GB")
-        Text(if (activeEngine?.isReady == true) "مدل فعال: ${activeEngine.id.removePrefix("local:")}" else "مدل فعال: هیچ‌کدام")
+        val sessionEngine = session.activeEngine()
+        Text(if (sessionEngine?.isReady == true) "مدل فعال: ${sessionEngine.id.removePrefix("local:")}" else "مدل فعال: هیچ‌کدام")
         Text(statusMessage)
 
         LocalModelCatalog.models.forEach { spec ->
@@ -633,17 +638,22 @@ private fun LocalModelsPanel(
                                     val result = candidate.load()
                                     result.fold(
                                         onSuccess = {
+                                            check(candidate.isReady) { "موتور بارگذاری موفق گزارش داد اما آماده نیست." }
                                             onEngineChanged(candidate)
-                                            statusMessage = "${spec.name} با موفقیت بارگذاری شد؛ اکنون می‌توانی آفلاین از آن استفاده کنی."
-                                            onMessage("مدل محلی ${spec.name} آماده استفاده است.")
+                                            check(session.activeEngine() === candidate && session.activeEngine()?.isReady == true) {
+                                                "مدل ساخته شد اما به نشست فعال JARVIS متصل نشد."
+                                            }
+                                            statusMessage = "${spec.name} بارگذاری و به چت متصل شد؛ اکنون می‌توانی آفلاین استفاده کنی."
+                                            onMessage("مدل محلی ${spec.name} فعال و به گفت‌وگو متصل شد.")
                                         },
                                         onFailure = {
                                             candidate.close()
                                             statusMessage = "بارگذاری مدل انجام نشد: ${it.message ?: "خطای runtime"}"
                                         }
                                     )
-                                } catch (e: Exception) {
-                                    statusMessage = "خطای بارگذاری مدل: ${e.message ?: "نامشخص"}"
+                                } catch (e: Throwable) {
+                                    candidateCloseSafely(session, e)
+                                    statusMessage = "خطای بارگذاری یا اتصال مدل: ${e.message ?: e.javaClass.simpleName}"
                                 } finally {
                                     onBusyChanged(false)
                                 }

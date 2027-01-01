@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.util.Log
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
@@ -50,6 +51,7 @@ import com.jarvis.assistant.memory.MemoryRepository
 import com.jarvis.assistant.memory.MemorySyncCoordinator
 import com.jarvis.assistant.memory.MemorySyncScheduler
 import com.jarvis.assistant.memory.MemoryReviewPanel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -268,10 +270,19 @@ private fun JarvisScreen(
                 }
                 chatMessages.add(JarvisChatMessage(false, assistantText))
                 speakIfReady(assistantText)
-            } catch (e: Exception) {
-                response = "خطای اجرای درخواست: ${e.message ?: "خطای نامشخص"}"
-                chatMessages.add(JarvisChatMessage(false, response))
-                speakIfReady(response)
+            } catch (cancelled: CancellationException) {
+                // A cancelled UI coroutine must not be reported as an AI failure.
+                throw cancelled
+            } catch (failure: Throwable) {
+                // Keep unexpected runtime/linkage failures from escaping the
+                // Compose event coroutine and crashing the activity when they
+                // are recoverable at the Kotlin layer. Native process aborts
+                // still require device logcat to diagnose.
+                Log.e("JARVIS_CHAT", "Message execution failed", failure)
+                val detail = failure.message?.take(240) ?: failure.javaClass.simpleName
+                response = "اجرای پیام با خطا روبه‌رو شد: $detail"
+                runCatching { chatMessages.add(JarvisChatMessage(false, response)) }
+                runCatching { speakIfReady(response) }
             } finally {
                 busy = false
             }

@@ -13,6 +13,7 @@ import java.io.RandomAccessFile
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.CancellationException
 
 class ResumableModelDownloadWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
@@ -109,6 +110,12 @@ class ResumableModelDownloadWorker(appContext: Context, params: WorkerParameters
             prefs.edit().putString("$key.state", "COMPLETE").putLong("$key.bytes", finalFile.length()).putLong("$key.total", finalFile.length()).putString("$key.error", "").putBoolean("$key.pause", false).apply()
             setForeground(foreground(name, 100, "دانلود کامل شد"))
             return Result.success()
+        } catch (cancelled: CancellationException) {
+            // WorkManager cancellation is control flow, not a network failure.
+            // Preserve the partial file and let WorkManager record cancellation.
+            prefs.edit().putString("$key.state", "PAUSED")
+                .putLong("$key.bytes", if (partFile.exists()) partFile.length() else 0L).apply()
+            throw cancelled
         } catch (e: Exception) {
             if (prefs.getBoolean("$key.cancel", false)) {
                 partFile.delete()
